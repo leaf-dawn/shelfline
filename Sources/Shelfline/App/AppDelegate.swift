@@ -1,0 +1,365 @@
+import AppKit
+import UniformTypeIdentifiers
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let store = ShelfStore(preview: CommandLine.arguments.contains { $0.hasPrefix("--render-preview=") })
+    private lazy var watchingController = FolderWatchingController(store: store)
+    private lazy var reminderController = ReminderController(store: store)
+    private lazy var hotkeyController = HotkeyController()
+    private var hotkeySettingsController: HotkeySettingsController?
+    private var lineController: LinePanelController?
+    private var noteEditor: NoteEditorController?
+    private var todoEditor: TodoEditorController?
+    private var recentFilesController: RecentFilesController?
+    private var libraryController: LibraryController?
+    private var pauseItem: NSMenuItem?
+    private var watchedFoldersMenu: NSMenu?
+    private var appearanceMenu: NSMenu?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        AppearanceController.shared.apply()
+        if let argument = CommandLine.arguments.first(where: { $0.hasPrefix("--preview-theme=") }),
+           let theme = ShelfTheme(rawValue: String(argument.dropFirst("--preview-theme=".count))) {
+            AppearanceController.shared.previewTheme(theme)
+        }
+        let line = LinePanelController(store: store)
+        lineController = line
+        line.onAction = { [weak self] action in self?.handleCardAction(action) }
+        reminderController.onReveal = { [weak self] id in self?.lineController?.revealItem(id: id) }
+        if !CommandLine.arguments.contains(where: { $0.hasPrefix("--render-preview=") }) {
+            reminderController.start()
+        }
+        configureStatusItem()
+        watchingController.start()
+        hotkeyController.onAction = { [weak self] action in self?.handleHotkeyAction(action) }
+        hotkeyController.start()
+        presentStorageNoticeIfNeeded()
+        if CommandLine.arguments.contains("--show-line") {
+            line.keepsVisible = true
+            line.show()
+        }
+        if let argument = CommandLine.arguments.first(where: { $0.hasPrefix("--render-preview=") }) {
+            let note = store.addNote(text: "把灵感挂在屏幕顶部\n双击编辑，拖出文字")
+            let info = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
+            store.addFile(url: info, kind: .file, origin: .manual)
+            let todo = store.addTodo(todos: [
+                TodoItem(text: "整理今天的任务"),
+                TodoItem(text: "回复重要邮件", isCompleted: true)
+            ])
+            store.updateMetadata(id: note.id, group: "灵感", tags: ["工作", "想法"])
+            store.updateMetadata(id: todo.id, group: "个人", tags: ["今日"])
+            if CommandLine.arguments.contains("--exercise-stack") {
+                let base = store.addNote(text: "叠放底部\n这是另一张纸")
+                store.mergeItem(id: note.id, onto: base.id)
+            }
+            store.addRecentFilesCard()
+            store.addFile(url: Bundle.main.bundleURL, kind: .application, origin: .manual)
+            if CommandLine.arguments.contains("--exercise-reorder") {
+                store.moveItem(id: note.id, toNormalizedX: 0.2)
+            }
+            let path = String(argument.dropFirst("--render-preview=".count))
+            let showsTrash = CommandLine.arguments.contains("--exercise-trash")
+            let showsLibrary = CommandLine.arguments.contains("--exercise-library") || showsTrash
+            if showsTrash { store.remove(id: note.id) }
+            if showsLibrary {
+                if !showsTrash, let infoItem = store.items.first(where: { $0.path == info.path }) {
+                    store.archive(id: infoItem.id)
+                }
+                if showsTrash {
+                    showLibrary()
+                    libraryController?.showTrash()
+                } else {
+                    showLibrary()
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                if showsLibrary {
+                    self.libraryController?.savePreview(to: URL(fileURLWithPath: path))
+                } else {
+                    line.savePreview(to: URL(fileURLWithPath: path))
+                }
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        watchingController.stop()
+        hotkeyController.stop()
+    }
+
+    private func presentStorageNoticeIfNeeded() {
+        guard let notice = store.storageNotice else { return }
+        let alert = NSAlert()
+        alert.messageText = "Shelfline 数据保护提示"
+        alert.informativeText = notice
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "知道了")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    private func configureStatusItem() {
+        let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        status.button?.image = NSImage(systemSymbolName: "link", accessibilityDescription: "Shelfline")
+        status.button?.toolTip = "Shelfline"
+
+        let menu = NSMenu()
+        menu.addItem(makeMenuItem("新建便签", action: #selector(newNote), key: "n"))
+        menu.addItem(makeMenuItem("新建待办事项", action: #selector(newTodo)))
+        menu.addItem(makeMenuItem("添加应用…", action: #selector(addApplications)))
+        menu.addItem(makeMenuItem("添加最近文件卡片", action: #selector(addRecentFilesCard)))
+        menu.addItem(makeMenuItem("粘贴为便签", action: #selector(pasteNote), key: "v"))
+        menu.addItem(makeMenuItem("显示 / 隐藏晾衣绳", action: #selector(toggleLine), key: "t"))
+        menu.addItem(makeMenuItem("最近文件…", action: #selector(showRecentFiles), key: "r"))
+        menu.addItem(makeMenuItem("内容库…", action: #selector(showLibrary), key: "l"))
+        menu.addItem(makeMenuItem("导出备份…", action: #selector(exportBackup)))
+        menu.addItem(makeMenuItem("导入备份…", action: #selector(importBackup)))
+        menu.addItem(makeMenuItem("智能整理", action: #selector(organizeIntelligently)))
+        menu.addItem(.separator())
+
+        let foldersItem = NSMenuItem(title: "监控文件夹", action: nil, keyEquivalent: "")
+        let foldersMenu = NSMenu()
+        foldersMenu.delegate = self
+        foldersMenu.addItem(NSMenuItem(title: "添加监控文件夹…", action: nil, keyEquivalent: ""))
+        foldersItem.submenu = foldersMenu
+        watchedFoldersMenu = foldersMenu
+        menu.addItem(foldersItem)
+
+        let appearanceItem = NSMenuItem(title: "外观", action: nil, keyEquivalent: "")
+        let themesMenu = NSMenu()
+        themesMenu.delegate = self
+        for theme in ShelfTheme.allCases {
+            let item = makeMenuItem(theme.displayName, action: #selector(selectTheme))
+            item.representedObject = theme.rawValue
+            themesMenu.addItem(item)
+        }
+        appearanceItem.submenu = themesMenu
+        appearanceMenu = themesMenu
+        menu.addItem(appearanceItem)
+        menu.addItem(makeMenuItem("快捷键…", action: #selector(showHotkeySettings)))
+
+        let pause = makeMenuItem("暂停顶部自动展开", action: #selector(togglePause))
+        pauseItem = pause
+        menu.addItem(pause)
+        menu.addItem(makeMenuItem("清空未固定卡片", action: #selector(clearUnpinned)))
+        menu.addItem(.separator())
+        menu.addItem(makeMenuItem("退出 Shelfline", action: #selector(quit), key: "q"))
+        status.menu = menu
+    }
+
+    private func makeMenuItem(_ title: String, action: Selector, key: String = "") -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = self
+        return item
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        if menu == appearanceMenu {
+            for item in menu.items {
+                item.state = item.representedObject as? String == AppearanceController.shared.theme.rawValue ? .on : .off
+            }
+            return
+        }
+        guard menu == watchedFoldersMenu else { return }
+        menu.removeAllItems()
+        menu.addItem(makeMenuItem("添加监控文件夹…", action: #selector(addWatchedFolders)))
+        let paths = watchingController.watchedFolderPaths.sorted()
+        if !paths.isEmpty { menu.addItem(.separator()) }
+        for path in paths {
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            let item = makeMenuItem("移除“\(name)”", action: #selector(removeWatchedFolder))
+            item.representedObject = path
+            menu.addItem(item)
+        }
+    }
+
+    private func handleHotkeyAction(_ action: HotkeyAction) {
+        switch action {
+        case .toggleLine: toggleLine()
+        case .newNote: newNote()
+        case .pasteNote: pasteNote()
+        case .library: showLibrary()
+        }
+    }
+
+    private func handleCardAction(_ action: CardMenuAction) {
+        switch action {
+        case .newNote: newNote()
+        case .newTodo: newTodo()
+        case .addApplication: addApplications()
+        case .addRecentFilesCard: addRecentFilesCard()
+        case .openRecentFiles: showRecentFiles()
+        case .openLibrary: showLibrary()
+        }
+    }
+
+    @objc private func newNote() {
+        noteEditor = NoteEditorController(
+            text: store.noteDraft ?? "",
+            onSave: { [weak self] text in
+                self?.store.addNote(text: text)
+                self?.lineController?.show()
+            },
+            onDraftChange: { [weak self] text in
+                self?.store.updateNoteDraft(text)
+            }
+        )
+        noteEditor?.show()
+    }
+
+    @objc private func newTodo() {
+        let item = store.addTodo()
+        lineController?.show()
+        todoEditor = TodoEditorController(todos: item.todos ?? []) { [weak self] todos in
+            self?.store.updateTodos(id: item.id, todos: todos)
+        }
+        todoEditor?.show()
+    }
+
+    @objc private func addApplications() {
+        let panel = NSOpenPanel()
+        panel.title = "选择要添加的应用"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            store.addFile(url: url, kind: .application, origin: .manual)
+        }
+        lineController?.show()
+    }
+
+    @objc private func addRecentFilesCard() {
+        let item = store.addRecentFilesCard()
+        lineController?.revealItem(id: item.id)
+    }
+
+    @objc private func pasteNote() {
+        guard let text = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        store.addNote(text: text)
+        lineController?.show()
+    }
+
+    @objc private func showRecentFiles() {
+        if recentFilesController == nil {
+            recentFilesController = RecentFilesController(store: store)
+            recentFilesController?.onRestore = { [weak self] in self?.lineController?.show() }
+        }
+        recentFilesController?.show()
+    }
+
+    @objc private func showLibrary() {
+        if libraryController == nil {
+            libraryController = LibraryController(store: store)
+            libraryController?.onReveal = { [weak self] id in self?.lineController?.revealItem(id: id) }
+        }
+        libraryController?.show()
+    }
+
+    @objc private func addWatchedFolders() {
+        let panel = NSOpenPanel()
+        panel.title = "选择要监控的文件夹"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK else { return }
+        watchingController.addWatchedFolders(at: panel.urls)
+    }
+
+    @objc private func removeWatchedFolder(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String else { return }
+        watchingController.removeWatchedFolder(atPath: path)
+    }
+
+    @objc private func organizeIntelligently() {
+        let count = store.applySmartOrganization()
+        showBackupResult("智能整理完成", message: "已为 \(count) 张卡片补全分组或标签，人工分类保持不变。")
+    }
+
+    @objc private func exportBackup() {
+        let panel = NSSavePanel()
+        panel.title = "导出 Shelfline 备份"
+        panel.allowedContentTypes = [.json]
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        panel.nameFieldStringValue = "Shelfline-Backup-\(formatter.string(from: Date())).json"
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try store.exportBackup(to: url)
+            showBackupResult("备份已导出", message: url.path)
+        } catch {
+            showBackupResult("导出失败", message: error.localizedDescription)
+        }
+    }
+
+    @objc private func importBackup() {
+        let panel = NSOpenPanel()
+        panel.title = "选择 Shelfline 备份"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.json]
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let confirmation = NSAlert()
+        confirmation.messageText = "导入并替换当前内容？"
+        confirmation.informativeText = "导入前会保留当前滚动备份。格式校验失败时不会改变任何内容。"
+        confirmation.addButton(withTitle: "导入")
+        confirmation.addButton(withTitle: "取消")
+        guard confirmation.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            try store.importBackup(from: url)
+            showBackupResult("备份已导入", message: "卡片、分类、归档、回收站和草稿已恢复。")
+        } catch {
+            showBackupResult("导入失败", message: error.localizedDescription)
+        }
+    }
+
+    private func showBackupResult(_ title: String, message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "知道了")
+        alert.runModal()
+    }
+
+    @objc private func toggleLine() {
+        lineController?.toggle()
+    }
+
+    @objc private func showHotkeySettings() {
+        if hotkeySettingsController == nil {
+            hotkeySettingsController = HotkeySettingsController(controller: hotkeyController)
+        }
+        hotkeySettingsController?.show()
+    }
+
+    @objc private func selectTheme(_ sender: NSMenuItem) {
+        guard let rawValue = sender.representedObject as? String, let theme = ShelfTheme(rawValue: rawValue) else { return }
+        AppearanceController.shared.setTheme(theme)
+    }
+
+    @objc private func togglePause() {
+        guard let lineController else { return }
+        lineController.isAutomaticRevealPaused.toggle()
+        pauseItem?.state = lineController.isAutomaticRevealPaused ? .on : .off
+    }
+
+    @objc private func clearUnpinned() {
+        store.clearUnpinned()
+    }
+
+    @objc private func quit() {
+        NSApp.terminate(nil)
+    }
+}
