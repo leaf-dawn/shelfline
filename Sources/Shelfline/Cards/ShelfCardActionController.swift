@@ -2,6 +2,7 @@ import AppKit
 
 final class ShelfCardActionController: NSObject {
     var onOpenRecentFiles: (() -> Void)?
+    var onEditInlineNote: (() -> Void)?
 
     private let itemID: ShelfItem.ID
     private let store: ShelfStore
@@ -89,6 +90,10 @@ final class ShelfCardActionController: NSObject {
 
     @objc func editNote() {
         guard let item = store.item(id: itemID), item.kind == .note else { return }
+        if let onEditInlineNote {
+            onEditInlineNote()
+            return
+        }
         let editor = NoteEditorController(text: item.text ?? "") { [weak self] text in
             self?.store.updateNote(id: item.id, text: text)
         }

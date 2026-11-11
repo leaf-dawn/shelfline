@@ -1,7 +1,7 @@
 import Foundation
 
 struct ShelfSavedState: Codable {
-    static let currentSchemaVersion = 4
+    static let currentSchemaVersion = 5
 
     var schemaVersion: Int? = ShelfSavedState.currentSchemaVersion
     var revision: Int? = 0
@@ -11,6 +11,8 @@ struct ShelfSavedState: Codable {
     var orderedIDs: [UUID]?
     var deletedItems: [ShelfItem]?
     var noteDraft: String?
+    var customGroups: [String]?
+    var customTags: [String]?
 }
 
 enum ShelfStateRepositoryError: LocalizedError {

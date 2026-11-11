@@ -308,6 +308,51 @@ final class ShelfStoreTests: XCTestCase {
         XCTAssertEqual(store.item(id: todo.id)?.tagList, ["待办"])
     }
 
+    func testCalendarHistoryUsesOriginalDateAndIncludesTrash() {
+        let store = makeStore()
+        let today = store.addNote(text: "今天")
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
+        store.addFile(url: URL(fileURLWithPath: "/tmp/yesterday.txt"), kind: .file, origin: .manual, date: yesterday)
+        store.remove(id: today.id)
+
+        let todayItems = store.searchHistory(on: Date())
+        XCTAssertEqual(todayItems.map(\.id), [today.id])
+        XCTAssertTrue(store.isDeleted(id: today.id))
+        XCTAssertEqual(store.searchHistory(on: yesterday).count, 1)
+    }
+
+    func testClassificationCreateRenameAndPreserveDeletion() {
+        let store = makeStore()
+        store.createGroup("项目")
+        store.createTag("重要")
+        let note = store.addNote(text: "分类迁移")
+        store.updateMetadata(id: note.id, group: "项目", tags: ["重要"])
+
+        store.renameGroup("项目", to: "工作")
+        store.renameTag("重要", to: "关键")
+        XCTAssertEqual(store.item(id: note.id)?.group, "工作")
+        XCTAssertEqual(store.item(id: note.id)?.tagList, ["关键"])
+        XCTAssertEqual(makeStore().availableGroups, ["工作"])
+        XCTAssertEqual(makeStore().availableTags, ["关键"])
+
+        store.deleteGroup("工作", deleteContent: false)
+        store.deleteTag("关键", deleteContent: false)
+        XCTAssertEqual(store.item(id: note.id)?.text, "分类迁移")
+        XCTAssertNil(store.item(id: note.id)?.group)
+        XCTAssertEqual(store.item(id: note.id)?.tagList, [])
+    }
+
+    func testDeleteClassificationContentMovesActiveItemsToTrash() {
+        let store = makeStore()
+        let note = store.addNote(text: "待删除分类")
+        store.updateMetadata(id: note.id, group: "旧项目", tags: [])
+        store.deleteGroup("旧项目", deleteContent: true)
+
+        XCTAssertNil(store.item(id: note.id))
+        XCTAssertTrue(store.isDeleted(id: note.id))
+        XCTAssertFalse(store.availableGroups.contains("旧项目"))
+    }
+
     private func makeStore() -> ShelfStore {
         ShelfStore(stateURL: stateURL)
     }

@@ -2,6 +2,7 @@ import AppKit
 
 final class LibraryController: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     var onReveal: ((ShelfItem.ID) -> Void)?
+    var onManageClassification: (() -> Void)?
 
     private let store: ShelfStore
     private let window: NSWindow
@@ -136,6 +137,11 @@ final class LibraryController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         deleteButton.target = self
         deleteButton.action = #selector(deletePermanently)
         content.addSubview(deleteButton)
+
+        let manage = NSButton(title: "管理分类…", target: self, action: #selector(manageClassification))
+        manage.frame = NSRect(x: 496, y: 16, width: 110, height: 30)
+        manage.autoresizingMask = [.maxXMargin, .maxYMargin]
+        content.addSubview(manage)
     }
 
     private func configurePopup(_ popup: NSPopUpButton, frame: NSRect) {
@@ -260,6 +266,10 @@ final class LibraryController: NSObject, NSTableViewDataSource, NSTableViewDeleg
             if item.archived { store.restore(id: item.id) }
         }
         onReveal?(item.id)
+    }
+
+    @objc private func manageClassification() {
+        onManageClassification?()
     }
 
     @objc private func editMetadata() {

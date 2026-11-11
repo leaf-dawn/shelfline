@@ -2,10 +2,12 @@ import AppKit
 
 final class CardStripView: NSView {
     var onAction: ((CardMenuAction) -> Void)?
+    var onContentHeightRequest: ((CGFloat) -> Void)?
 
     private let scrollView = NSScrollView()
     private let container: CardContainerView
     private let dropZone: RemoveDropZoneView
+    private let newCardButton = NSButton()
     private var observers: [NSObjectProtocol] = []
 
     init(store: ShelfStore) {
@@ -27,12 +29,27 @@ final class CardStripView: NSView {
         scrollView.documentView = container
         addSubview(scrollView)
 
-        dropZone.frame = NSRect(x: bounds.width - 156, y: 42, width: 132, height: 132)
-        dropZone.autoresizingMask = [.minXMargin, .minYMargin]
+        dropZone.frame = NSRect(x: bounds.width - 156, y: bounds.height - 178, width: 132, height: 132)
         dropZone.isHidden = true
         addSubview(dropZone)
 
+        newCardButton.frame = NSRect(x: bounds.width - 76, y: bounds.height - 152, width: 52, height: 52)
+        newCardButton.title = "+"
+        newCardButton.font = .systemFont(ofSize: 25, weight: .light)
+        newCardButton.bezelStyle = .circular
+        newCardButton.wantsLayer = true
+        newCardButton.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.24).cgColor
+        newCardButton.layer?.borderColor = NSColor.white.withAlphaComponent(0.5).cgColor
+        newCardButton.layer?.borderWidth = 1
+        newCardButton.toolTip = "新建卡片"
+        newCardButton.target = container
+        newCardButton.action = #selector(CardContainerView.showNewCardMenu(_:))
+        addSubview(newCardButton)
+
         container.onAction = { [weak self] action in self?.onAction?(action) }
+        container.onRequestPanelHeight = { [weak self] height in
+            self?.onContentHeightRequest?(height)
+        }
         store.didChange = { [weak self] in
             DispatchQueue.main.async { self?.container.reloadCards() }
         }
@@ -73,6 +90,10 @@ final class CardStripView: NSView {
         container.revealItem(id: id)
     }
 
+    func beginEditing(itemID: ShelfItem.ID) {
+        container.beginEditing(itemID: itemID)
+    }
+
     func autoScrollIfNeeded(screenPoint: NSPoint) {
         guard let window else { return }
         let windowPoint = window.convertFromScreen(NSRect(origin: screenPoint, size: .zero)).origin
@@ -99,7 +120,10 @@ final class CardStripView: NSView {
 
     override func layout() {
         super.layout()
+        scrollView.frame = bounds
         container.updateViewport()
+        dropZone.frame = NSRect(x: bounds.width - 156, y: bounds.height - 178, width: 132, height: 132)
+        newCardButton.frame = NSRect(x: bounds.width - 76, y: bounds.height - 152, width: 52, height: 52)
     }
 
     override func draw(_ dirtyRect: NSRect) {

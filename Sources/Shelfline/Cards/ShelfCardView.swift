@@ -11,10 +11,22 @@ final class ShelfCardView: NSView, NSDraggingSource {
     private let titleLabel = NSTextField(labelWithString: "")
     private let removeButton = NSButton()
     private let pinIndicator = NSView()
+    private let paperclipView = NSImageView()
     private let stackLabel = NSTextField(labelWithString: "")
     private let previousPageButton = NSButton(title: "‹", target: nil, action: nil)
     private let nextPageButton = NSButton(title: "›", target: nil, action: nil)
     private var excerptLabel: NSTextField?
+    private var todoRows: [TodoRowView] = []
+    private(set) var todoEditField: NSTextField?
+    private(set) var editingTodoIndex: Int?
+    private var isCancellingTodoEdit = false
+
+    var hasOverflowTodoRow: Bool {
+        todoRows.contains { row in
+            if case .overflow = row.role { return true }
+            return false
+        }
+    }
     private var trackingArea: NSTrackingArea?
     private var renderedKind: ShelfItemKind
     private var renderedPath: String?
@@ -26,6 +38,13 @@ final class ShelfCardView: NSView, NSDraggingSource {
     private var isHovering = false
     private var mouseDownPoint = NSPoint.zero
     private let baseTilt: CGFloat
+    private var isEditingNote = false
+    private var noteScrollView: NSScrollView?
+    private var noteTextView: InlineNoteTextView?
+    private var notePlaceholder: NSTextField?
+    private var saveNoteButton: NSButton?
+    private var cancelNoteButton: NSButton?
+    private var editHintLabel: NSTextField?
 
     init(item: ShelfItem, store: ShelfStore) {
         itemID = item.id
@@ -33,23 +52,26 @@ final class ShelfCardView: NSView, NSDraggingSource {
         actions = ShelfCardActionController(itemID: item.id, store: store)
         renderedKind = item.kind
         renderedPath = item.path
-        let tilts: [CGFloat] = [-0.022, 0.014, -0.01, 0.02, 0.006]
+        let tilts: [CGFloat] = [-0.012, 0.008, -0.006, 0.01, 0.003]
         baseTilt = tilts[abs(item.id.uuidString.hashValue) % tilts.count]
-        super.init(frame: NSRect(x: 0, y: 0, width: 124, height: 142))
+        super.init(frame: NSRect(origin: .zero, size: CardMetrics.size(for: item.kind)))
         actions.onOpenRecentFiles = { [weak self] in
             self?.containerView?.onAction?(.openRecentFiles)
         }
+        actions.onEditInlineNote = { [weak self] in
+            self?.beginNoteEditing()
+        }
         wantsLayer = true
-        layer?.cornerRadius = 14
+        layer?.cornerRadius = 16
         layer?.borderWidth = 0.8
         layer?.borderColor = NSColor.white.withAlphaComponent(0.65).cgColor
         layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.24
-        layer?.shadowOffset = CGSize(width: 0, height: -5)
-        layer?.shadowRadius = 10
+        layer?.shadowOpacity = 0.18
+        layer?.shadowOffset = CGSize(width: 0, height: -6)
+        layer?.shadowRadius = 12
         layer?.masksToBounds = false
         layer?.transform = CATransform3DMakeRotation(baseTilt, 0, 0, 1)
-        toolTip = toolTipText(for: item)
+        toolTip = "\(toolTipText(for: item))\n拖拽移动，Option + 拖拽叠放"
 
         let color: NSColor
         switch item.kind {
@@ -63,76 +85,81 @@ final class ShelfCardView: NSView, NSDraggingSource {
         }
         layer?.backgroundColor = color.cgColor
 
-        imageView.frame = NSRect(x: 7, y: 47, width: 110, height: 75)
+        imageView.frame = NSRect(x: 12, y: 62, width: 126, height: 76)
         imageView.imageScaling = .scaleProportionallyUpOrDown
         imageView.imageAlignment = .alignCenter
         imageView.wantsLayer = true
-        imageView.layer?.cornerRadius = 10
+        imageView.layer?.cornerRadius = 12
         imageView.layer?.masksToBounds = true
         imageView.layer?.borderWidth = 0.5
         imageView.layer?.borderColor = NSColor.black.withAlphaComponent(0.08).cgColor
         addSubview(imageView)
 
         titleLabel.stringValue = item.title
-        titleLabel.frame = NSRect(x: 10, y: 10, width: 104, height: 32)
-        titleLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
+        titleLabel.frame = item.kind == .todo
+            ? NSRect(x: 12, y: 12, width: bounds.width - 24, height: 20)
+            : NSRect(x: 8, y: 12, width: bounds.width - 16, height: 34)
+        titleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingMiddle
-        titleLabel.maximumNumberOfLines = 2
+        titleLabel.maximumNumberOfLines = item.kind == .todo ? 1 : 2
         titleLabel.alignment = .center
         addSubview(titleLabel)
 
-        if item.kind == .note || item.kind == .todo || item.kind == .recentFiles {
+        if item.kind == .todo {
+            imageView.isHidden = true
+            titleLabel.isHidden = true
+        } else if item.kind == .note || item.kind == .recentFiles {
             let excerpt = NSTextField(wrappingLabelWithString: excerptText(for: item))
             excerpt.alignment = .left
             excerpt.maximumNumberOfLines = 4
             excerptLabel = excerpt
             addSubview(excerpt)
             if item.kind == .recentFiles {
-                imageView.frame = NSRect(x: 43, y: 91, width: 38, height: 32)
+                imageView.frame = NSRect(x: 56, y: 102, width: 38, height: 32)
                 imageView.layer?.borderWidth = 0
                 imageView.contentTintColor = NSColor(calibratedRed: 0.18, green: 0.48, blue: 0.65, alpha: 1)
                 imageView.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: "最近文件")
-                excerpt.frame = NSRect(x: 12, y: 47, width: 100, height: 40)
-                excerpt.font = .systemFont(ofSize: 9.5)
+                excerpt.frame = NSRect(x: 14, y: 62, width: 122, height: 36)
+                excerpt.font = .systemFont(ofSize: 11.5)
                 excerpt.textColor = .secondaryLabelColor
                 excerpt.maximumNumberOfLines = 2
             } else {
                 imageView.isHidden = true
-                excerpt.frame = NSRect(x: 13, y: 47, width: 98, height: 75)
-                excerpt.font = .systemFont(ofSize: item.kind == .todo ? 10.5 : 11.5)
-                excerpt.textColor = item.kind == .todo
-                    ? NSColor(calibratedRed: 0.16, green: 0.31, blue: 0.20, alpha: 1)
-                    : NSColor(calibratedRed: 0.25, green: 0.22, blue: 0.15, alpha: 1)
+                excerpt.frame = item.kind == .note
+                    ? NSRect(x: 16, y: 52, width: bounds.width - 32, height: bounds.height - 114)
+                    : NSRect(x: 15, y: 62, width: 120, height: 76)
+                excerpt.font = .systemFont(ofSize: 13.5)
+                excerpt.textColor = NSColor(calibratedRed: 0.25, green: 0.22, blue: 0.15, alpha: 1)
             }
         } else {
             configureImage(for: item)
         }
 
-        removeButton.frame = NSRect(x: 7, y: 115, width: 21, height: 21)
+        removeButton.frame = NSRect(x: 9, y: bounds.height - 33, width: 22, height: 22)
         removeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "取下")
-        removeButton.image?.size = NSSize(width: 9, height: 9)
+        removeButton.image?.size = NSSize(width: 10, height: 10)
         removeButton.bezelStyle = .regularSquare
         removeButton.isBordered = false
         removeButton.wantsLayer = true
         removeButton.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.35).cgColor
-        removeButton.layer?.cornerRadius = 10.5
+        removeButton.layer?.cornerRadius = 11
         removeButton.contentTintColor = .white
         removeButton.alphaValue = 0
         removeButton.target = actions
         removeButton.action = #selector(ShelfCardActionController.remove)
         addSubview(removeButton)
 
-        pinIndicator.frame = NSRect(x: 104, y: 120, width: 8, height: 8)
+        pinIndicator.frame = NSRect(x: bounds.width - 18, y: bounds.height - 27, width: 8, height: 8)
         pinIndicator.wantsLayer = true
         pinIndicator.layer?.cornerRadius = 4
         pinIndicator.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
         pinIndicator.isHidden = !item.isPinned
         addSubview(pinIndicator)
 
-        previousPageButton.frame = NSRect(x: 8, y: 43, width: 22, height: 20)
+        previousPageButton.frame = NSRect(x: 12, y: 55, width: 22, height: 20)
         previousPageButton.target = self
         previousPageButton.action = #selector(previousPage)
-        nextPageButton.frame = NSRect(x: 94, y: 43, width: 22, height: 20)
+        nextPageButton.frame = NSRect(x: bounds.width - 34, y: 55, width: 22, height: 20)
         nextPageButton.target = self
         nextPageButton.action = #selector(nextPage)
         for button in [previousPageButton, nextPageButton] {
@@ -140,28 +167,50 @@ final class ShelfCardView: NSView, NSDraggingSource {
             button.font = .systemFont(ofSize: 17, weight: .semibold)
             addSubview(button)
         }
-        stackLabel.frame = NSRect(x: 42, y: 45, width: 40, height: 16)
+        stackLabel.frame = NSRect(x: bounds.midX - 20, y: 56, width: 40, height: 16)
         stackLabel.alignment = .center
-        stackLabel.font = .systemFont(ofSize: 9, weight: .medium)
+        stackLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
         addSubview(stackLabel)
+        if item.kind == .todo {
+            previousPageButton.frame.origin.y = 9
+            nextPageButton.frame.origin.y = 9
+            stackLabel.frame.origin.y = 10
+        }
+
+        paperclipView.frame = CardMetrics.paperclipFrame(for: CardMetrics.size(for: item.kind))
+        paperclipView.imageScaling = .scaleProportionallyUpOrDown
+        paperclipView.image = NSImage(systemSymbolName: "paperclip", accessibilityDescription: "回形针")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 40, weight: .regular))
+        paperclipView.contentTintColor = item.isPinned
+            ? NSColor(calibratedWhite: 0.25, alpha: 1)
+            : NSColor(calibratedWhite: 0.38, alpha: 1)
+        paperclipView.wantsLayer = true
+        paperclipView.frameCenterRotation = 45
+        paperclipView.layer?.shadowColor = NSColor.black.cgColor
+        paperclipView.layer?.shadowOpacity = 0.22
+        paperclipView.layer?.shadowRadius = 2
+        paperclipView.layer?.shadowOffset = CGSize(width: 0, height: -1)
+        addSubview(paperclipView)
+
         updateStackControls()
         applyAppearance(for: item)
+        if item.kind == .todo {
+            configureTodoRows()
+        }
     }
 
     private func toolTipText(for item: ShelfItem) -> String {
         switch item.kind {
-        case .note: return "单击复制，双击编辑"
-        case .todo: return "单击复制，双击编辑待办事项"
+        case .note: return "单击即可编辑"
+        case .todo: return "点圆圈完成，点文字编辑，点空白处新增"
         case .recentFiles: return "单击查看最近文件"
-        case .application: return "双击打开 \(item.title)"
+        case .application: return "单击打开 \(item.title)"
         default: return item.title
         }
     }
 
     private func excerptText(for item: ShelfItem) -> String {
         switch item.kind {
-        case .todo:
-            return item.todoText.isEmpty ? "暂无待办事项" : item.todoText
         case .recentFiles:
             let names = store.sortedRecentFiles.prefix(3).map(\.title)
             return names.isEmpty ? "暂无最近文件" : names.joined(separator: "\n")
@@ -194,18 +243,23 @@ final class ShelfCardView: NSView, NSDraggingSource {
         let appearance = AppearanceController.shared
         layer?.backgroundColor = appearance.cardColor(for: item.kind).cgColor
         titleLabel.textColor = appearance.titleColor
-        excerptLabel?.textColor = item.kind == .note || item.kind == .todo
+        excerptLabel?.textColor = item.kind == .note
             ? appearance.bodyTextColor(for: item.kind)
             : .secondaryLabelColor
         updateStackControls()
     }
 
     func refresh(with item: ShelfItem) {
-        toolTip = toolTipText(for: item)
+        guard !isEditingNote else { return }
+        toolTip = "\(toolTipText(for: item))\n拖拽移动，Option + 拖拽叠放"
         titleLabel.stringValue = item.title
+        titleLabel.isHidden = item.kind == .todo
         excerptLabel?.stringValue = excerptText(for: item)
         pinIndicator.isHidden = !item.isPinned
         applyAppearance(for: item)
+        if item.kind == .todo {
+            configureTodoRows()
+        }
         guard renderedPath != item.path || renderedKind != item.kind else { return }
         renderedPath = item.path
         renderedKind = item.kind
@@ -272,6 +326,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     private func updateHover(pressed: Bool = false) {
+        guard !isEditingNote else { return }
         let scale: CGFloat = pressed ? 0.97 : (isHovering ? 1.035 : 1)
         var transform = CATransform3DMakeRotation(isHovering ? 0 : baseTilt, 0, 0, 1)
         transform = CATransform3DScale(transform, scale, scale, 1)
@@ -288,35 +343,15 @@ final class ShelfCardView: NSView, NSDraggingSource {
     override func draw(_ dirtyRect: NSRect) {
         if store.item(id: itemID)?.kind == .note {
             NSColor(calibratedRed: 0.35, green: 0.48, blue: 0.62, alpha: 0.15).setStroke()
-            for y in stride(from: CGFloat(58), through: CGFloat(114), by: CGFloat(16)) {
+            for y in stride(from: CGFloat(58), through: bounds.height - 58, by: CGFloat(20)) {
                 let line = NSBezierPath()
-                line.move(to: NSPoint(x: 13, y: y))
-                line.line(to: NSPoint(x: 111, y: y))
+                line.move(to: NSPoint(x: 18, y: y))
+                line.line(to: NSPoint(x: bounds.width - 18, y: y))
                 line.lineWidth = 0.7
                 line.stroke()
             }
         }
 
-        let pinned = store.item(id: itemID)?.isPinned == true
-        let clip = NSBezierPath(roundedRect: NSRect(x: 57, y: 126, width: 10, height: 28), xRadius: 3.5, yRadius: 3.5)
-        let colors = pinned
-            ? [NSColor(calibratedWhite: 0.48, alpha: 1), NSColor(calibratedWhite: 0.24, alpha: 1)]
-            : [NSColor(calibratedWhite: 0.94, alpha: 1), NSColor(calibratedWhite: 0.62, alpha: 1)]
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
-        shadow.shadowBlurRadius = 3
-        shadow.shadowOffset = NSSize(width: 0, height: -1)
-        shadow.set()
-        NSGradient(colors: colors)?.draw(in: clip, angle: 0)
-        NSGraphicsContext.restoreGraphicsState()
-
-        NSColor.white.withAlphaComponent(0.55).setStroke()
-        clip.lineWidth = 0.6
-        clip.stroke()
-        let slot = NSBezierPath(roundedRect: NSRect(x: 59.5, y: 136, width: 5, height: 1.5), xRadius: 0.75, yRadius: 0.75)
-        NSColor.black.withAlphaComponent(0.35).setFill()
-        slot.fill()
     }
 
     private func configureImage(for item: ShelfItem) {
@@ -346,6 +381,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard !isEditingNote else { return }
         if event.clickCount > 1 {
             clickTimer?.invalidate()
             clickTimer = nil
@@ -357,7 +393,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard dragMode != .external, let item = store.item(id: itemID) else { return }
+        guard !isEditingNote, dragMode != .external, let item = store.item(id: itemID) else { return }
         let point = convert(event.locationInWindow, from: nil)
         if !didDrag {
             guard hypot(point.x - mouseDownPoint.x, point.y - mouseDownPoint.y) > 4 else { return }
@@ -366,7 +402,11 @@ final class ShelfCardView: NSView, NSDraggingSource {
             clickTimer?.invalidate()
             clickTimer = nil
             NotificationCenter.default.post(name: Notification.Name.shelflineCardReorderDidBegin, object: nil)
-            containerView?.beginReorder(id: itemID, at: containerView?.convert(point, from: self) ?? point)
+            containerView?.beginReorder(
+                id: itemID,
+                at: containerView?.convert(point, from: self) ?? point,
+                allowsMerge: event.modifierFlags.contains(.option)
+            )
         }
 
         let containerPoint = containerView?.convert(point, from: self) ?? point
@@ -374,7 +414,11 @@ final class ShelfCardView: NSView, NSDraggingSource {
            containerPoint.y < -18 || containerPoint.y > container.bounds.height + 18 {
             startExternalDrag(with: event, item: item)
         } else {
-            containerView?.updateReorder(id: itemID, at: containerPoint)
+            containerView?.updateReorder(
+                id: itemID,
+                at: containerPoint,
+                allowsMerge: event.modifierFlags.contains(.option)
+            )
         }
     }
 
@@ -404,58 +448,205 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard !isEditingNote else { return }
         updateHover()
         if didDrag, dragMode == .reorder {
-            containerView?.finishReorder(id: itemID)
+            containerView?.finishReorder(id: itemID, merge: event.modifierFlags.contains(.option))
             NotificationCenter.default.post(name: Notification.Name.shelflineCardReorderDidEnd, object: nil)
             didDrag = false
             dragMode = nil
             return
         }
         guard !didDrag, let item = store.item(id: itemID) else { return }
+        if item.kind == .todo {
+            clickTimer?.invalidate()
+            clickTimer = nil
+            let point = convert(event.locationInWindow, from: nil)
+            if !handleTodoClick(at: point) {
+                addTodoRow()
+            }
+            return
+        }
+        if item.kind == .note {
+            clickTimer?.invalidate()
+            clickTimer = nil
+            performPrimaryAction(for: item)
+            return
+        }
         if event.clickCount >= 2 {
             clickTimer?.invalidate()
             clickTimer = nil
-            switch item.kind {
-            case .note: actions.editNote()
-            case .todo: actions.editTodo()
-            case .recentFiles: actions.openRecentFiles()
-            default: actions.open()
-            }
+            performPrimaryAction(for: item)
             return
         }
         clickTimer?.invalidate()
         let timer = Timer(timeInterval: NSEvent.doubleClickInterval, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            self.clickTimer = nil
-            if item.kind == .recentFiles {
-                self.actions.openRecentFiles()
-            } else {
-                self.actions.copyContent()
-                self.showCopyFeedback()
-            }
+            self?.clickTimer = nil
+            self?.performPrimaryAction(for: item)
         }
         RunLoop.main.add(timer, forMode: .common)
         clickTimer = timer
     }
 
-    private func showCopyFeedback() {
-        let badge = NSImageView(image: NSImage(systemSymbolName: "checkmark", accessibilityDescription: "已复制")!)
-        badge.frame = NSRect(x: 96, y: 114, width: 22, height: 22)
-        badge.contentTintColor = .white
-        badge.wantsLayer = true
-        badge.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.9).cgColor
-        badge.layer?.cornerRadius = 11
-        badge.alphaValue = 0
-        addSubview(badge)
-        badge.animator().alphaValue = 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = 0.18
-                badge.animator().alphaValue = 0
-            }, completionHandler: {
-                badge.removeFromSuperview()
-            })
+    private func performPrimaryAction(for item: ShelfItem) {
+        switch item.kind {
+        case .note: actions.editNote()
+        case .todo: addTodoRow()
+        case .recentFiles: actions.openRecentFiles()
+        default: actions.open()
+        }
+    }
+
+    // MARK: - Todo rows
+
+    private static let todoRowHeight: CGFloat = 26
+    private static let maxVisibleTodoRows = 3
+
+    func toggleTodo(at index: Int) {
+        guard var todos = store.item(id: itemID)?.todos, todos.indices.contains(index) else { return }
+        todos[index].isCompleted.toggle()
+        store.updateTodos(id: itemID, todos: todos)
+        configureTodoRows()
+    }
+
+    func removeTodo(at index: Int) {
+        guard var todos = store.item(id: itemID)?.todos, todos.indices.contains(index) else { return }
+        todos.remove(at: index)
+        store.updateTodos(id: itemID, todos: todos)
+        configureTodoRows()
+    }
+
+    func addTodoRow() {
+        guard var todos = store.item(id: itemID)?.todos,
+              todos.count < ShelfCardView.maxVisibleTodoRows else { return }
+        todos.append(TodoItem(text: ""))
+        store.updateTodos(id: itemID, todos: todos)
+        configureTodoRows()
+        beginTodoEdit(at: todos.count - 1)
+    }
+
+    func handleTodoClick(at point: NSPoint) -> Bool {
+        guard renderedKind == .todo else { return false }
+        if editingTodoIndex != nil {
+            commitTodoEdit()
+        }
+        for row in todoRows where row.frame.contains(point) {
+            switch row.role {
+            case .todo(let index):
+                beginTodoEdit(at: index)
+            case .addNew:
+                addTodoRow()
+            case .overflow:
+                actions.editTodo()
+            }
+            return true
+        }
+        return false
+    }
+
+    func beginTodoEdit(at index: Int) {
+        guard editingTodoIndex == nil,
+              let item = store.item(id: itemID),
+              let todos = item.todos,
+              todos.indices.contains(index),
+              let row = todoRows.first(where: { $0.role == .todo(index: index) }) else { return }
+        editingTodoIndex = index
+        isCancellingTodoEdit = false
+        let field = NSTextField(frame: NSRect(x: 24, y: 3, width: row.bounds.width - 56, height: 20))
+        field.stringValue = todos[index].text
+        field.isEditable = true
+        field.isSelectable = true
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 13.5)
+        field.textColor = AppearanceController.shared.bodyTextColor(for: .todo)
+        field.lineBreakMode = .byClipping
+        field.maximumNumberOfLines = 1
+        field.delegate = self
+        row.label.isHidden = true
+        row.addSubview(field)
+        todoEditField = field
+        NotificationCenter.default.post(name: .shelflineCardEditingDidBegin, object: itemID.uuidString)
+        DispatchQueue.main.async { [weak self, weak field] in
+            guard let field else { return }
+            self?.window?.makeFirstResponder(field)
+        }
+    }
+
+    func commitTodoEdit() {
+        guard let field = todoEditField, let index = editingTodoIndex else { return }
+        editingTodoIndex = nil
+        todoEditField = nil
+        field.removeFromSuperview()
+        let cancelled = isCancellingTodoEdit
+        isCancellingTodoEdit = false
+        if cancelled {
+            var todos = store.item(id: itemID)?.todos ?? []
+            if todos.indices.contains(index),
+               todos[index].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                todos.remove(at: index)
+                store.updateTodos(id: itemID, todos: todos)
+            }
+            configureTodoRows()
+            NotificationCenter.default.post(name: .shelflineCardEditingDidEnd, object: itemID.uuidString)
+            return
+        }
+        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        var todos = store.item(id: itemID)?.todos ?? []
+        if todos.indices.contains(index) {
+            if text.isEmpty {
+                todos.remove(at: index)
+            } else {
+                todos[index].text = text
+            }
+            store.updateTodos(id: itemID, todos: todos)
+        }
+        configureTodoRows()
+        NotificationCenter.default.post(name: .shelflineCardEditingDidEnd, object: itemID.uuidString)
+    }
+
+    func cancelTodoEdit() {
+        guard todoEditField != nil else { return }
+        isCancellingTodoEdit = true
+        window?.makeFirstResponder(nil)
+        if todoEditField != nil {
+            commitTodoEdit()
+        }
+    }
+
+    private func configureTodoRows() {
+        guard renderedKind == .todo, editingTodoIndex == nil else { return }
+        todoRows.forEach { $0.removeFromSuperview() }
+        todoRows = []
+        let todos = store.item(id: itemID)?.todos ?? []
+        let tint = AppearanceController.shared.bodyTextColor(for: .todo)
+        let rowWidth = bounds.width - 28
+        var rowTop = bounds.height - 46
+        let overflowCount = max(0, todos.count - ShelfCardView.maxVisibleTodoRows)
+        let visibleCount = overflowCount > 0 ? ShelfCardView.maxVisibleTodoRows - 1 : todos.count
+
+        for index in 0..<visibleCount {
+            let row = TodoRowView(role: .todo(index: index), todo: todos[index], width: rowWidth, tint: tint)
+            row.frame = NSRect(x: 14, y: rowTop - ShelfCardView.todoRowHeight, width: rowWidth, height: ShelfCardView.todoRowHeight)
+            row.onToggle = { [weak self] in self?.toggleTodo(at: index) }
+            row.onDelete = { [weak self] in self?.removeTodo(at: index) }
+            addSubview(row)
+            todoRows.append(row)
+            rowTop -= ShelfCardView.todoRowHeight
+        }
+        if overflowCount > 0 {
+            let row = TodoRowView(role: .overflow(count: overflowCount), todo: nil, width: rowWidth, tint: tint)
+            row.frame = NSRect(x: 14, y: rowTop - ShelfCardView.todoRowHeight, width: rowWidth, height: ShelfCardView.todoRowHeight)
+            addSubview(row)
+            todoRows.append(row)
+            rowTop -= ShelfCardView.todoRowHeight
+        }
+        if todos.count < ShelfCardView.maxVisibleTodoRows {
+            let row = TodoRowView(role: .addNew, todo: nil, width: rowWidth, tint: tint)
+            row.frame = NSRect(x: 14, y: rowTop - ShelfCardView.todoRowHeight, width: rowWidth, height: ShelfCardView.todoRowHeight)
+            addSubview(row)
+            todoRows.append(row)
         }
     }
 
@@ -481,12 +672,382 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     override func pressureChange(with event: NSEvent) {
-        guard event.stage == 2, !didDrag, let url = store.item(id: itemID)?.url else { return }
+        guard !isEditingNote, event.stage == 2, !didDrag, let url = store.item(id: itemID)?.url else { return }
         QuickLookPreview.shared.show(url)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let item = store.item(id: itemID) else { return nil }
         return actions.menu(for: item)
+    }
+
+    override func viewWillMove(toSuperview newSuperview: NSView?) {
+        super.viewWillMove(toSuperview: newSuperview)
+        guard newSuperview == nil, isEditingNote else { return }
+        isEditingNote = false
+        NotificationCenter.default.post(name: .shelflineCardEditingDidEnd, object: itemID.uuidString)
+    }
+
+    func beginNoteEditing() {
+        guard !isEditingNote,
+              let item = store.item(id: itemID), item.kind == .note else { return }
+
+        isEditingNote = true
+        clickTimer?.invalidate()
+        clickTimer = nil
+        titleLabel.isHidden = true
+        excerptLabel?.isHidden = true
+        removeButton.isHidden = true
+
+        installInlineEditor()
+        NotificationCenter.default.post(name: .shelflineCardEditingDidBegin, object: itemID.uuidString)
+        needsDisplay = true
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let textView = self.noteTextView else { return }
+            self.window?.makeFirstResponder(textView)
+        }
+    }
+
+    private func installInlineEditor() {
+        guard let item = store.item(id: itemID) else { return }
+        let appearance = AppearanceController.shared
+        let inset: CGFloat = 14
+        let editorFrame = NSRect(x: inset, y: 46, width: bounds.width - inset * 2, height: bounds.height - 104)
+        let bodyColor = appearance.bodyTextColor(for: .note)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 4
+
+        let textView = InlineNoteTextView(frame: NSRect(origin: .zero, size: editorFrame.size))
+        textView.onCommit = { [weak self] in self?.finishNoteEditing(save: true) }
+        textView.onCancel = { [weak self] in self?.finishNoteEditing(save: false) }
+        textView.delegate = self
+        textView.isRichText = false
+        textView.drawsBackground = false
+        textView.font = .systemFont(ofSize: 15)
+        textView.textColor = bodyColor
+        textView.insertionPointColor = appearance.titleColor
+        textView.textContainerInset = NSSize(width: 5, height: 7)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.minSize = NSSize(width: 0, height: editorFrame.height)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(width: editorFrame.width, height: CGFloat.greatestFiniteMagnitude)
+        textView.defaultParagraphStyle = paragraph
+        textView.string = item.text ?? ""
+        textView.textColor = bodyColor
+        textView.typingAttributes = [
+            .font: NSFont.systemFont(ofSize: 15),
+            .foregroundColor: bodyColor,
+            .paragraphStyle: paragraph
+        ]
+        if let storage = textView.textStorage, storage.length > 0 {
+            storage.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: storage.length))
+        }
+        textView.setSelectedRange(NSRange(location: (textView.string as NSString).length, length: 0))
+
+        let scrollView = NSScrollView(frame: editorFrame)
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = false
+        scrollView.contentView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.scrollerStyle = .overlay
+        scrollView.verticalScrollElasticity = .allowed
+        scrollView.documentView = textView
+        addSubview(scrollView)
+        noteScrollView = scrollView
+        noteTextView = textView
+
+        let placeholder = NSTextField(labelWithString: "写点什么…")
+        placeholder.frame = NSRect(x: inset + 5, y: editorFrame.maxY - 24, width: 160, height: 18)
+        placeholder.font = .systemFont(ofSize: 15)
+        placeholder.textColor = bodyColor.withAlphaComponent(0.35)
+        placeholder.alphaValue = 0
+        addSubview(placeholder)
+        notePlaceholder = placeholder
+
+        let saveButton = makeEditorButton(symbol: "checkmark", toolTip: "保存（⌘↩）", color: bodyColor)
+        saveButton.frame = NSRect(x: inset, y: 12, width: 24, height: 24)
+        saveButton.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.11).cgColor
+        saveButton.target = self
+        saveButton.action = #selector(commitNoteEditing)
+        addSubview(saveButton)
+        saveNoteButton = saveButton
+
+        let cancelButton = makeEditorButton(symbol: "xmark", toolTip: "取消（esc）", color: bodyColor)
+        cancelButton.frame = NSRect(x: inset + 30, y: 12, width: 24, height: 24)
+        cancelButton.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.06).cgColor
+        cancelButton.target = self
+        cancelButton.action = #selector(cancelNoteEditing)
+        addSubview(cancelButton)
+        cancelNoteButton = cancelButton
+
+        let hint = NSTextField(labelWithString: "⌘↩ 保存 · esc 取消")
+        hint.frame = NSRect(x: inset + 64, y: 15, width: 130, height: 16)
+        hint.font = .systemFont(ofSize: 10, weight: .medium)
+        hint.textColor = bodyColor.withAlphaComponent(0.45)
+        addSubview(hint)
+        editHintLabel = hint
+
+        updateNotePlaceholder()
+    }
+
+    private func makeEditorButton(symbol: String, toolTip: String, color: NSColor) -> NSButton {
+        let button = NSButton()
+        button.isBordered = false
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        button.contentTintColor = color
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 12
+        button.toolTip = toolTip
+        return button
+    }
+
+    private func updateNotePlaceholder() {
+        guard let placeholder = notePlaceholder, let textView = noteTextView else { return }
+        let isEmpty = textView.string.isEmpty
+        placeholder.isHidden = !isEmpty
+        guard isEmpty, placeholder.alphaValue < 1 else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            placeholder.animator().alphaValue = 1
+        }
+    }
+
+    @objc private func commitNoteEditing() {
+        finishNoteEditing(save: true)
+    }
+
+    @objc private func cancelNoteEditing() {
+        finishNoteEditing(save: false)
+    }
+
+    private func finishNoteEditing(save: Bool) {
+        guard isEditingNote else { return }
+        let text = noteTextView?.string ?? ""
+        let shouldSave = save && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        window?.makeFirstResponder(nil)
+
+        noteScrollView?.removeFromSuperview()
+        notePlaceholder?.removeFromSuperview()
+        saveNoteButton?.removeFromSuperview()
+        cancelNoteButton?.removeFromSuperview()
+        editHintLabel?.removeFromSuperview()
+        noteScrollView = nil
+        noteTextView = nil
+        notePlaceholder = nil
+        saveNoteButton = nil
+        cancelNoteButton = nil
+        editHintLabel = nil
+
+        titleLabel.isHidden = false
+        excerptLabel?.isHidden = false
+        removeButton.isHidden = false
+        isEditingNote = false
+        NotificationCenter.default.post(name: .shelflineCardEditingDidEnd, object: itemID.uuidString)
+        needsDisplay = true
+        updateHover()
+        if shouldSave {
+            store.updateNote(id: itemID, text: text)
+        }
+    }
+}
+
+extension ShelfCardView: NSTextViewDelegate {
+    func textDidChange(_ notification: Notification) {
+        updateNotePlaceholder()
+    }
+}
+
+extension ShelfCardView: NSTextFieldDelegate {
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard control === todoEditField else { return false }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            cancelTodoEdit()
+            return true
+        }
+        return false
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        guard (obj.object as? NSControl) === todoEditField else { return }
+        commitTodoEdit()
+    }
+}
+
+private final class InlineNoteTextView: NSTextView {
+    var onCommit: (() -> Void)?
+    var onCancel: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        if isReturn, event.modifierFlags.contains(.command) {
+            onCommit?()
+            return
+        }
+        if event.keyCode == 53 {
+            onCancel?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
+private final class TodoRowView: NSView {
+    enum Role: Equatable {
+        case todo(index: Int)
+        case addNew
+        case overflow(count: Int)
+    }
+
+    let role: Role
+    let label = NSTextField(labelWithString: "")
+    var onToggle: (() -> Void)?
+    var onDelete: (() -> Void)?
+
+    private let checkbox = TodoCheckboxButton()
+    private let deleteButton = NSButton()
+    private var trackingArea: NSTrackingArea?
+
+    init(role: Role, todo: TodoItem?, width: CGFloat, tint: NSColor) {
+        self.role = role
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 26))
+        wantsLayer = true
+        layer?.cornerRadius = 7
+
+        switch role {
+        case .todo:
+            let todo = todo ?? TodoItem(text: "")
+            checkbox.frame = NSRect(x: 4, y: 5, width: 16, height: 16)
+            checkbox.tint = tint
+            checkbox.isCompleted = todo.isCompleted
+            checkbox.target = self
+            checkbox.action = #selector(togglePressed)
+            addSubview(checkbox)
+
+            label.frame = NSRect(x: 26, y: 3, width: width - 58, height: 20)
+            label.font = .systemFont(ofSize: 13.5)
+            label.lineBreakMode = .byTruncatingTail
+            label.attributedStringValue = Self.attributedText(todo.text, completed: todo.isCompleted, tint: tint)
+            addSubview(label)
+
+            deleteButton.frame = NSRect(x: width - 28, y: 5, width: 16, height: 16)
+            deleteButton.isBordered = false
+            deleteButton.image = NSImage(systemSymbolName: "minus.circle.fill", accessibilityDescription: "删除")?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .regular))
+            deleteButton.contentTintColor = tint.withAlphaComponent(0.45)
+            deleteButton.target = self
+            deleteButton.action = #selector(deletePressed)
+            deleteButton.isHidden = true
+            addSubview(deleteButton)
+        case .addNew:
+            label.frame = NSRect(x: 6, y: 3, width: width - 12, height: 20)
+            label.stringValue = "＋ 添加待办"
+            label.font = .systemFont(ofSize: 13)
+            label.textColor = tint.withAlphaComponent(0.45)
+            addSubview(label)
+        case .overflow(let count):
+            label.frame = NSRect(x: 6, y: 3, width: width - 12, height: 20)
+            label.stringValue = "还有 \(count) 项 · 点击查看全部"
+            label.font = .systemFont(ofSize: 12)
+            label.textColor = tint.withAlphaComponent(0.45)
+            addSubview(label)
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    @objc private func togglePressed() {
+        onToggle?()
+    }
+
+    @objc private func deletePressed() {
+        onDelete?()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways],
+            owner: self,
+            userInfo: nil
+        )
+        trackingArea = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        deleteButton.isHidden = false
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.05).cgColor
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        deleteButton.isHidden = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    private static func attributedText(_ text: String, completed: Bool, tint: NSColor) -> NSAttributedString {
+        let font = NSFont.systemFont(ofSize: 13.5)
+        if completed {
+            return NSAttributedString(string: text, attributes: [
+                .foregroundColor: tint.withAlphaComponent(0.45),
+                .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                .strikethroughColor: tint.withAlphaComponent(0.45),
+                .font: font
+            ])
+        }
+        return NSAttributedString(string: text, attributes: [
+            .foregroundColor: tint,
+            .font: font
+        ])
+    }
+}
+
+private final class TodoCheckboxButton: NSButton {
+    var isCompleted = false {
+        didSet { needsDisplay = true }
+    }
+    var tint: NSColor = .secondaryLabelColor {
+        didSet { needsDisplay = true }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        isBordered = false
+        bezelStyle = .regularSquare
+        title = ""
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let inset = bounds.insetBy(dx: 1.5, dy: 1.5)
+        let circle = NSBezierPath(ovalIn: inset)
+        circle.lineWidth = 1.4
+        tint.withAlphaComponent(isCompleted ? 0.85 : 0.55).setStroke()
+        circle.stroke()
+        guard isCompleted else { return }
+        let elbowY = isFlipped ? inset.maxY - 2.8 : inset.minY + 2.8
+        let startY = inset.midY + (isFlipped ? 0.4 : -0.4)
+        let endY = isFlipped ? inset.minY + 2.4 : inset.maxY - 2.4
+        let check = NSBezierPath()
+        check.move(to: NSPoint(x: inset.minX + 2.8, y: startY))
+        check.line(to: NSPoint(x: inset.midX - 0.4, y: elbowY))
+        check.line(to: NSPoint(x: inset.maxX - 2.2, y: endY))
+        check.lineWidth = 1.6
+        check.lineCapStyle = .round
+        check.lineJoinStyle = .round
+        tint.withAlphaComponent(0.9).setStroke()
+        check.stroke()
     }
 }

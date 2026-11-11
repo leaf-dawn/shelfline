@@ -8,4 +8,6 @@ extension Notification.Name {
     static let shelflineCardReorderDidEnd = Notification.Name("ShelflineCardReorderDidEnd")
     static let shelflineCardHoverDidChange = Notification.Name("ShelflineCardHoverDidChange")
     static let shelflineAppearanceDidChange = Notification.Name("ShelflineAppearanceDidChange")
+    static let shelflineCardEditingDidBegin = Notification.Name("ShelflineCardEditingDidBegin")
+    static let shelflineCardEditingDidEnd = Notification.Name("ShelflineCardEditingDidEnd")
 }

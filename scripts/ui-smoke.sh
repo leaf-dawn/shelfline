@@ -19,4 +19,6 @@ run_preview "library" --exercise-library
 run_preview "trash" --exercise-trash
 run_preview "dark-cards" --preview-theme=dark
 run_preview "stack" --exercise-stack
+run_preview "note-edit" --exercise-note-edit
+run_preview "calendar" --exercise-calendar
 printf '%s\n' "$OUTPUT"

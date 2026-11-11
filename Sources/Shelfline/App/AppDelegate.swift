@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var todoEditor: TodoEditorController?
     private var recentFilesController: RecentFilesController?
     private var libraryController: LibraryController?
+    private var calendarController: CalendarController?
+    private var classificationManagerController: ClassificationManagerController?
     private var pauseItem: NSMenuItem?
     private var watchedFoldersMenu: NSMenu?
     private var appearanceMenu: NSMenu?
@@ -39,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             line.show()
         }
         if let argument = CommandLine.arguments.first(where: { $0.hasPrefix("--render-preview=") }) {
-            let note = store.addNote(text: "把灵感挂在屏幕顶部\n双击编辑，拖出文字")
+            let note = store.addNote(text: "把灵感挂在屏幕顶部\n单击编辑，拖出文字")
             let info = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
             store.addFile(url: info, kind: .file, origin: .manual)
             let todo = store.addTodo(todos: [
@@ -57,9 +59,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if CommandLine.arguments.contains("--exercise-reorder") {
                 store.moveItem(id: note.id, toNormalizedX: 0.2)
             }
+            if CommandLine.arguments.contains("--exercise-note-edit") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    line.beginEditing(itemID: note.id)
+                }
+            }
             let path = String(argument.dropFirst("--render-preview=".count))
             let showsTrash = CommandLine.arguments.contains("--exercise-trash")
             let showsLibrary = CommandLine.arguments.contains("--exercise-library") || showsTrash
+            let showsCalendar = CommandLine.arguments.contains("--exercise-calendar")
             if showsTrash { store.remove(id: note.id) }
             if showsLibrary {
                 if !showsTrash, let infoItem = store.items.first(where: { $0.path == info.path }) {
@@ -72,8 +80,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     showLibrary()
                 }
             }
+            if showsCalendar { showCalendar() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                if showsLibrary {
+                if showsCalendar {
+                    self.calendarController?.savePreview(to: URL(fileURLWithPath: path))
+                } else if showsLibrary {
                     self.libraryController?.savePreview(to: URL(fileURLWithPath: path))
                 } else {
                     line.savePreview(to: URL(fileURLWithPath: path))
@@ -113,6 +124,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(makeMenuItem("显示 / 隐藏晾衣绳", action: #selector(toggleLine), key: "t"))
         menu.addItem(makeMenuItem("最近文件…", action: #selector(showRecentFiles), key: "r"))
         menu.addItem(makeMenuItem("内容库…", action: #selector(showLibrary), key: "l"))
+        menu.addItem(makeMenuItem("日历历史…", action: #selector(showCalendar), key: "d"))
+        menu.addItem(makeMenuItem("分类管理…", action: #selector(showClassificationManager)))
+        menu.addItem(makeMenuItem("导出 TXT…", action: #selector(exportTXT)))
+        menu.addItem(makeMenuItem("导出 DOCX…", action: #selector(exportDOCX)))
         menu.addItem(makeMenuItem("导出备份…", action: #selector(exportBackup)))
         menu.addItem(makeMenuItem("导入备份…", action: #selector(importBackup)))
         menu.addItem(makeMenuItem("智能整理", action: #selector(organizeIntelligently)))
@@ -191,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .addRecentFilesCard: addRecentFilesCard()
         case .openRecentFiles: showRecentFiles()
         case .openLibrary: showLibrary()
+        case .openCalendar: showCalendar()
         }
     }
 
@@ -260,8 +276,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if libraryController == nil {
             libraryController = LibraryController(store: store)
             libraryController?.onReveal = { [weak self] id in self?.lineController?.revealItem(id: id) }
+            libraryController?.onManageClassification = { [weak self] in self?.showClassificationManager() }
         }
         libraryController?.show()
+    }
+
+    @objc private func showCalendar() {
+        if calendarController == nil {
+            calendarController = CalendarController(store: store)
+            calendarController?.onReveal = { [weak self] id in self?.lineController?.revealItem(id: id) }
+        }
+        calendarController?.show()
+    }
+
+    @objc private func showClassificationManager() {
+        if classificationManagerController == nil {
+            classificationManagerController = ClassificationManagerController(store: store)
+        }
+        classificationManagerController?.show()
     }
 
     @objc private func addWatchedFolders() {
@@ -283,6 +315,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func organizeIntelligently() {
         let count = store.applySmartOrganization()
         showBackupResult("智能整理完成", message: "已为 \(count) 张卡片补全分组或标签，人工分类保持不变。")
+    }
+
+    @objc private func exportTXT() {
+        exportDocument(format: .txt)
+    }
+
+    @objc private func exportDOCX() {
+        exportDocument(format: .docx)
+    }
+
+    private func exportDocument(format: DocumentFormat) {
+        let panel = NSSavePanel()
+        panel.title = "导出 \(format.displayName)"
+        panel.allowedContentTypes = format == .txt ? [.plainText] : (UTType(filenameExtension: "docx").map { [$0] } ?? [])
+        panel.nameFieldStringValue = "Shelfline-Export.\(format.rawValue)"
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try DocumentExporter.export(items: store.items, format: format, to: url)
+            showBackupResult("导出完成", message: url.path)
+        } catch {
+            showBackupResult("导出失败", message: error.localizedDescription)
+        }
     }
 
     @objc private func exportBackup() {

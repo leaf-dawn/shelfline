@@ -17,6 +17,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify source, release build and UI previews
         run: ./scripts/verify.sh
+      - name: Upload verified macOS package
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shelfline-macos
+          path: |
+            build/Shelfline-*-mac-arm64.dmg
+            build/Shelfline-*-mac-arm64.dmg.sha256
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload UI smoke evidence
         if: always()
         uses: actions/upload-artifact@v4

@@ -5,6 +5,8 @@ final class ShelfStore {
     private(set) var recentFiles: [ShelfItem] = []
     private(set) var deletedItems: [ShelfItem] = []
     private(set) var noteDraft: String?
+    private(set) var customGroups: [String] = []
+    private(set) var customTags: [String] = []
     private(set) var storageNotice: String?
     var didChange: (() -> Void)?
 
@@ -70,11 +72,11 @@ final class ShelfStore {
     }
 
     var availableGroups: [String] {
-        Set(items.compactMap(\.group)).sorted()
+        Set(customGroups + items.compactMap(\.group)).sorted()
     }
 
     var availableTags: [String] {
-        Set(items.flatMap(\.tagList)).sorted()
+        Set(customTags + items.flatMap(\.tagList)).sorted()
     }
 
     func item(id: ShelfItem.ID) -> ShelfItem? {
@@ -87,6 +89,12 @@ final class ShelfStore {
 
     func searchDeleted(query: String = "", group: String? = nil, tag: String? = nil) -> [ShelfItem] {
         deletedItems.filter { matches($0, query: query, group: group, tag: tag) }.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    func searchHistory(on date: Date, query: String = "") -> [ShelfItem] {
+        (searchLibrary(query: query) + searchDeleted(query: query))
+            .filter { Calendar.current.isDate($0.createdAt, inSameDayAs: date) }
+            .sorted { $0.createdAt > $1.createdAt }
     }
 
     func isDeleted(id: ShelfItem.ID) -> Bool {
@@ -116,7 +124,7 @@ final class ShelfStore {
         guard !hiddenPaths.contains(path), !items.contains(where: { $0.path == path }) else { return }
         deletedItems.removeAll { $0.path == path }
         var item = ShelfItem.file(url: url, kind: kind, origin: origin, date: date, sessionOnly: sessionOnly)
-        if item.normalizedX == nil { item.normalizedX = nextAvailablePosition() }
+        if item.normalizedX == nil { item.normalizedX = nextAvailablePosition(for: item.kind) }
         items.append(item)
         if !orderedIDs.contains(item.id) { orderedIDs.append(item.id) }
         recordRecent(item)
@@ -130,7 +138,7 @@ final class ShelfStore {
         if let path = item.path { hiddenPaths.remove(path) }
         deletedItems.removeAll { $0.id == id }
         if lastRemoved?.id == id { lastRemoved = nil }
-        if item.normalizedX == nil { item.normalizedX = nextAvailablePosition() }
+        if item.normalizedX == nil { item.normalizedX = nextAvailablePosition(for: item.kind) }
         items.append(item)
         if !orderedIDs.contains(item.id) { orderedIDs.append(item.id) }
         trim()
@@ -145,7 +153,7 @@ final class ShelfStore {
     @discardableResult
     func addNote(text: String) -> ShelfItem {
         var note = ShelfItem.note(text: text)
-        note.normalizedX = nextAvailablePosition()
+        note.normalizedX = nextAvailablePosition(for: .note)
         items.append(note)
         if !orderedIDs.contains(note.id) { orderedIDs.append(note.id) }
         noteDraft = nil
@@ -157,7 +165,7 @@ final class ShelfStore {
     @discardableResult
     func addTodo(todos: [TodoItem] = []) -> ShelfItem {
         var todo = ShelfItem.todo(todos: todos)
-        todo.normalizedX = nextAvailablePosition()
+        todo.normalizedX = nextAvailablePosition(for: .todo)
         items.append(todo)
         orderedIDs.append(todo.id)
         trim()
@@ -169,7 +177,7 @@ final class ShelfStore {
     func addRecentFilesCard() -> ShelfItem {
         if let existing = items.first(where: { $0.kind == .recentFiles }) { return existing }
         var card = ShelfItem.recentFiles()
-        card.normalizedX = nextAvailablePosition()
+        card.normalizedX = nextAvailablePosition(for: .recentFiles)
         items.append(card)
         orderedIDs.append(card.id)
         trim()
@@ -212,6 +220,77 @@ final class ShelfStore {
         let cleanTags = Set(tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
         items[index].group = cleanGroup?.isEmpty == false ? cleanGroup : nil
         items[index].tags = cleanTags.sorted()
+        commit()
+    }
+
+    func createGroup(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !availableGroups.contains(name) else { return }
+        customGroups.append(name)
+        customGroups.sort()
+        commit()
+    }
+
+    func createTag(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !availableTags.contains(name) else { return }
+        customTags.append(name)
+        customTags.sort()
+        commit()
+    }
+
+    func renameGroup(_ oldName: String, to newName: String) {
+        let replacement = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        for index in items.indices where items[index].group == oldName {
+            items[index].group = replacement.isEmpty ? nil : replacement
+        }
+        for index in deletedItems.indices where deletedItems[index].group == oldName {
+            deletedItems[index].group = replacement.isEmpty ? nil : replacement
+        }
+        customGroups = customGroups.map { $0 == oldName ? replacement : $0 }.filter { !$0.isEmpty }
+        customGroups = Array(Set(customGroups)).sorted()
+        commit()
+    }
+
+    func deleteGroup(_ name: String, deleteContent: Bool) {
+        if deleteContent {
+            deletedItems.removeAll { $0.group == name }
+            let removed = items.filter { $0.group == name }
+            deletedItems.append(contentsOf: removed)
+            items.removeAll { $0.group == name }
+        } else {
+            for index in items.indices where items[index].group == name { items[index].group = nil }
+            for index in deletedItems.indices where deletedItems[index].group == name { deletedItems[index].group = nil }
+        }
+        customGroups.removeAll { $0 == name }
+        commit()
+    }
+
+    func renameTag(_ oldName: String, to newName: String) {
+        let replacement = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !replacement.isEmpty else { return }
+        for index in items.indices where items[index].tagList.contains(oldName) {
+            items[index].tags = Set(items[index].tagList.map { $0 == oldName ? replacement : $0 }).sorted()
+        }
+        for index in deletedItems.indices where deletedItems[index].tagList.contains(oldName) {
+            deletedItems[index].tags = Set(deletedItems[index].tagList.map { $0 == oldName ? replacement : $0 }).sorted()
+        }
+        customTags = customTags.map { $0 == oldName ? replacement : $0 }
+        customTags = Array(Set(customTags)).sorted()
+        commit()
+    }
+
+    func deleteTag(_ name: String, deleteContent: Bool) {
+        if deleteContent {
+            deletedItems.removeAll { $0.tagList.contains(name) }
+            let removed = items.filter { $0.tagList.contains(name) }
+            deletedItems.append(contentsOf: removed)
+            items.removeAll { $0.tagList.contains(name) }
+        } else {
+            for index in items.indices { items[index].tags = items[index].tagList.filter { $0 != name } }
+            for index in deletedItems.indices { deletedItems[index].tags = deletedItems[index].tagList.filter { $0 != name } }
+        }
+        customTags.removeAll { $0 == name }
         commit()
     }
 
@@ -269,7 +348,7 @@ final class ShelfStore {
         guard let index = items.firstIndex(where: { $0.id == id }), let stackID = items[index].stackID else { return }
         items[index].stackID = nil
         items[index].stackIndex = nil
-        items[index].normalizedX = nextAvailablePosition()
+        items[index].normalizedX = nextAvailablePosition(for: items[index].kind)
         normalizeStack(stackID)
         commit()
     }
@@ -401,23 +480,27 @@ final class ShelfStore {
         }
     }
 
-    private func nextAvailablePosition() -> Double {
-        let positions = sortedItems.compactMap(\.normalizedX).sorted()
-        var previous = 0.08
-        var bestStart = 0.08
-        var bestEnd = 0.92
-        var bestGap = 0.0
-        for position in positions + [0.92] {
-            let current = min(0.92, max(0.08, position))
-            let gap = current - previous
-            if gap > bestGap {
-                bestGap = gap
-                bestStart = previous
-                bestEnd = current
-            }
-            previous = max(previous, current)
+    private func nextAvailablePosition(for kind: ShelfItemKind = .file) -> Double {
+        let canvas = 2400 - CardMetrics.edgeMargin * 2
+        let toNormalized = { (points: CGFloat) in Double(points / canvas) }
+        let padding = toNormalized(14)
+        let newHalf = toNormalized(CardMetrics.size(for: kind).width) / 2
+        let existing = sortedItems.compactMap { item -> (center: Double, halfWidth: Double)? in
+            guard let position = item.normalizedX else { return nil }
+            return (position, toNormalized(CardMetrics.size(for: item.kind).width) / 2)
+        }.sorted { $0.center < $1.center }
+
+        guard let last = existing.last else { return 0.5 }
+        let trailing = last.center + last.halfWidth + padding + newHalf
+        if trailing <= 0.97 - newHalf { return trailing }
+
+        var cursor = 0.03 + newHalf
+        for entry in existing {
+            let neighborLeft = entry.center - entry.halfWidth
+            if cursor + newHalf + padding <= neighborLeft { return cursor }
+            cursor = max(cursor, entry.center + entry.halfWidth + padding + newHalf)
         }
-        return (bestStart + bestEnd) / 2
+        return min(cursor, 0.97 - newHalf)
     }
 
     private func trim() {
@@ -461,6 +544,8 @@ final class ShelfStore {
         recentFiles = state.recentFiles ?? []
         deletedItems = (state.deletedItems ?? []).filter { !$0.isSessionOnly }
         noteDraft = state.noteDraft
+        customGroups = state.customGroups ?? []
+        customTags = state.customTags ?? []
         hiddenPaths = state.hiddenPaths
         orderedIDs = state.orderedIDs ?? items.map(\.id)
         revision = state.revision ?? 0
@@ -468,7 +553,7 @@ final class ShelfStore {
             orderedIDs.append(item.id)
         }
         for index in items.indices where items[index].normalizedX == nil {
-            items[index].normalizedX = nextAvailablePosition()
+            items[index].normalizedX = nextAvailablePosition(for: items[index].kind)
         }
     }
 
@@ -501,7 +586,9 @@ final class ShelfStore {
             recentFiles: recentFiles.filter { !$0.isSessionOnly },
             orderedIDs: orderedIDs,
             deletedItems: deletedItems.filter { !$0.isSessionOnly },
-            noteDraft: noteDraft
+            noteDraft: noteDraft,
+            customGroups: customGroups,
+            customTags: customTags
         )
     }
 }

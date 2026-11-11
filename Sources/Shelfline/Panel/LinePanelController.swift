@@ -17,12 +17,13 @@ final class LinePanelController: NSObject {
     private var isCardDragging = false
     private var hoveredItemID: ShelfItem.ID?
     private var transitionID = 0
-    private let panelHeight: CGFloat = 220
+    private var currentHeight = CardMetrics.panelHeight
+    private var isEditingCard = false
 
     init(store: ShelfStore) {
         self.store = store
         panel = KeyablePanel(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 220),
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: CardMetrics.panelHeight),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -41,6 +42,9 @@ final class LinePanelController: NSObject {
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         panel.contentView = stripView
         stripView.onAction = { [weak self] action in self?.onAction?(action) }
+        stripView.onContentHeightRequest = { [weak self] height in
+            self?.setPanelHeight(height)
+        }
 
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
             self?.checkMousePosition()
@@ -94,8 +98,29 @@ final class LinePanelController: NSObject {
                 self.panel.makeKey()
             } else {
                 self.hoveredItemID = nil
-                self.panel.resignKey()
+                if !self.isEditingCard { self.panel.resignKey() }
             }
+        })
+        observers.append(NotificationCenter.default.addObserver(
+            forName: .shelflineCardEditingDidBegin,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.isEditingCard = true
+            self.lastHover = Date()
+            NSApp.activate(ignoringOtherApps: true)
+            self.panel.makeKey()
+        })
+        observers.append(NotificationCenter.default.addObserver(
+            forName: .shelflineCardEditingDidEnd,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.isEditingCard = false
+            self.lastHover = Date()
+            if self.hoveredItemID == nil { self.panel.resignKey() }
         })
     }
 
@@ -110,7 +135,7 @@ final class LinePanelController: NSObject {
         let targetScreen = screen ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         guard let targetScreen else { return }
         let visible = targetScreen.visibleFrame
-        let target = NSRect(x: visible.minX, y: visible.maxY - panelHeight, width: visible.width, height: panelHeight)
+        let target = NSRect(x: visible.minX, y: visible.maxY - currentHeight, width: visible.width, height: currentHeight)
         lastHover = Date()
         transitionID += 1
 
@@ -131,14 +156,14 @@ final class LinePanelController: NSObject {
     }
 
     func hide() {
-        guard isVisible, !isCardDragging else { return }
+        guard isVisible, !isCardDragging, !isEditingCard else { return }
         isVisible = false
         transitionID += 1
         let completedTransition = transitionID
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.2
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            panel.animator().setFrame(panel.frame.offsetBy(dx: 0, dy: panelHeight - 8), display: true)
+            panel.animator().setFrame(panel.frame.offsetBy(dx: 0, dy: currentHeight - 8), display: true)
             panel.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
             guard let self, self.transitionID == completedTransition, !self.isVisible else { return }
@@ -146,8 +171,26 @@ final class LinePanelController: NSObject {
         })
     }
 
+    private func setPanelHeight(_ height: CGFloat) {
+        guard abs(height - currentHeight) > 0.5 else { return }
+        currentHeight = height
+        guard isVisible else { return }
+        let top = panel.frame.maxY
+        let target = NSRect(x: panel.frame.minX, y: top - height, width: panel.frame.width, height: height)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(target, display: true)
+        }
+        panel.invalidateShadow()
+    }
+
     func toggle() {
         isVisible ? hide() : show()
+    }
+
+    func beginEditing(itemID: ShelfItem.ID) {
+        stripView.beginEditing(itemID: itemID)
     }
 
     func revealItem(id: ShelfItem.ID) {
@@ -168,7 +211,7 @@ final class LinePanelController: NSObject {
     }
 
     private func handleKey(_ event: NSEvent) -> NSEvent? {
-        guard isVisible, panel.isKeyWindow else { return event }
+        guard isVisible, panel.isKeyWindow, !isEditingCard else { return event }
         switch event.keyCode {
         case 49:
             guard let id = hoveredItemID, let url = store.item(id: id)?.url else { return event }
@@ -188,6 +231,10 @@ final class LinePanelController: NSObject {
 
     private func checkMousePosition() {
         let mouse = NSEvent.mouseLocation
+        if isEditingCard {
+            lastHover = Date()
+            return
+        }
         if isCardDragging {
             lastHover = Date()
             stripView.autoScrollIfNeeded(screenPoint: mouse)

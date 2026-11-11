@@ -5,4 +5,5 @@ enum CardMenuAction {
     case addRecentFilesCard
     case openRecentFiles
     case openLibrary
+    case openCalendar
 }

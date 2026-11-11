@@ -2,19 +2,20 @@ import AppKit
 
 final class CardContainerView: NSView {
     var onAction: ((CardMenuAction) -> Void)?
+    var onRequestPanelHeight: ((CGFloat) -> Void)?
 
     private let store: ShelfStore
     private let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "tiff", "bmp", "heic", "webp"]
     private var isReceivingDrag = false
     private var reorderID: ShelfItem.ID?
     private var reorderGrabOffset: CGFloat = 0
-    private var plusButton: NSButton?
+    private var mergeTargetID: ShelfItem.ID?
     private var hintLabel: NSTextField?
     private var hasLoadedCards = false
 
     init(store: ShelfStore) {
         self.store = store
-        super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 220))
+        super.init(frame: NSRect(x: 0, y: 0, width: 900, height: CardMetrics.panelHeight))
         registerForDraggedTypes([.fileURL])
     }
 
@@ -32,12 +33,13 @@ final class CardContainerView: NSView {
             highlight.stroke()
         }
 
+        let ropeY = CardMetrics.ropeY(for: bounds.height)
         let rope = NSBezierPath()
-        rope.move(to: NSPoint(x: 24, y: 182))
+        rope.move(to: NSPoint(x: 24, y: ropeY))
         rope.curve(
-            to: NSPoint(x: bounds.width - 24, y: 182),
-            controlPoint1: NSPoint(x: bounds.width * 0.3, y: 176),
-            controlPoint2: NSPoint(x: bounds.width * 0.7, y: 176)
+            to: NSPoint(x: bounds.width - 24, y: ropeY),
+            controlPoint1: NSPoint(x: bounds.width * 0.3, y: ropeY - 6),
+            controlPoint2: NSPoint(x: bounds.width * 0.7, y: ropeY - 6)
         )
         rope.lineWidth = 3.2
         rope.lineCapStyle = .round
@@ -53,41 +55,49 @@ final class CardContainerView: NSView {
         NSGraphicsContext.restoreGraphicsState()
 
         let highlight = NSBezierPath()
-        highlight.move(to: NSPoint(x: 25, y: 183))
+        highlight.move(to: NSPoint(x: 25, y: ropeY + 1))
         highlight.curve(
-            to: NSPoint(x: bounds.width - 25, y: 183),
-            controlPoint1: NSPoint(x: bounds.width * 0.3, y: 177),
-            controlPoint2: NSPoint(x: bounds.width * 0.7, y: 177)
+            to: NSPoint(x: bounds.width - 25, y: ropeY + 1),
+            controlPoint1: NSPoint(x: bounds.width * 0.3, y: ropeY - 5),
+            controlPoint2: NSPoint(x: bounds.width * 0.7, y: ropeY - 5)
         )
         highlight.lineWidth = 0.9
         NSColor.white.withAlphaComponent(0.35).setStroke()
         highlight.stroke()
     }
 
-    func beginReorder(id: ShelfItem.ID, at point: NSPoint) {
+    func beginReorder(id: ShelfItem.ID, at point: NSPoint, allowsMerge: Bool = false) {
         guard let dragged = cardView(for: id) else { return }
         reorderID = id
         reorderGrabOffset = point.x - dragged.frame.midX
-        updateReorder(id: id, at: point)
+        updateReorder(id: id, at: point, allowsMerge: allowsMerge)
     }
 
-    func updateReorder(id: ShelfItem.ID, at point: NSPoint) {
+    func updateReorder(id: ShelfItem.ID, at point: NSPoint, allowsMerge: Bool = false) {
         guard reorderID == id, let dragged = cardView(for: id) else { return }
         let center = clampedCenter(point.x - reorderGrabOffset)
-        dragged.frame = NSRect(x: center - 62, y: 28, width: 124, height: 142)
+        let size = dragged.frame.size
+        dragged.frame = NSRect(
+            x: center - size.width / 2,
+            y: CardMetrics.cardY(for: bounds.height),
+            width: size.width,
+            height: size.height
+        )
         addSubview(dragged)
+        updateMergeTarget(allowsMerge ? id : nil, draggedCenter: center)
     }
 
-    func finishReorder(id: ShelfItem.ID) {
+    func finishReorder(id: ShelfItem.ID, merge: Bool = false) {
         guard reorderID == id, let dragged = cardView(for: id) else { return }
         let position = normalizedPosition(for: dragged.frame.midX)
-        let target = store.visibleItems
+        let target = merge ? store.visibleItems
             .filter { $0.id != id }
             .map { ($0, abs(frameForItem($0, index: 0, count: 1).midX - dragged.frame.midX)) }
             .filter { $0.1 <= 28 }
-            .min { $0.1 < $1.1 }
+            .min { $0.1 < $1.1 } : nil
         reorderID = nil
         reorderGrabOffset = 0
+        clearMergeAppearance()
         if let target {
             store.mergeItem(id: id, onto: target.0.id)
         } else {
@@ -98,15 +108,37 @@ final class CardContainerView: NSView {
     func cancelReorder() {
         reorderID = nil
         reorderGrabOffset = 0
+        clearMergeAppearance()
         let items = store.visibleItems
         for (index, item) in items.enumerated() {
             cardView(for: item.id)?.animator().frame = frameForItem(item, index: index, count: items.count)
         }
     }
 
+    private func updateMergeTarget(_ sourceID: ShelfItem.ID?, draggedCenter: CGFloat) {
+        let target = sourceID.flatMap { id in
+            store.visibleItems
+                .filter { $0.id != id }
+                .map { ($0, abs(frameForItem($0, index: 0, count: 1).midX - draggedCenter)) }
+                .filter { $0.1 <= 36 }
+                .min { $0.1 < $1.1 }?.0
+        }
+        mergeTargetID = target?.id
+        for case let card as ShelfCardView in subviews {
+            let highlighted = card.shelfItemID == mergeTargetID
+            card.layer?.borderWidth = highlighted ? 2.5 : 0.8
+            card.layer?.borderColor = highlighted ? NSColor.controlAccentColor.cgColor : NSColor.white.withAlphaComponent(0.65).cgColor
+        }
+    }
+
+    private func clearMergeAppearance() {
+        mergeTargetID = nil
+        updateMergeTarget(nil, draggedCenter: 0)
+    }
+
     private var layoutRange: (minimum: CGFloat, maximum: CGFloat) {
-        let minimum: CGFloat = 94
-        return (minimum, max(minimum, bounds.width - 94))
+        let minimum = CardMetrics.edgeMargin
+        return (minimum, max(minimum, bounds.width - CardMetrics.edgeMargin))
     }
 
     private func clampedCenter(_ x: CGFloat) -> CGFloat {
@@ -127,26 +159,57 @@ final class CardContainerView: NSView {
         } else {
             center = range.minimum + 0.5 * (range.maximum - range.minimum)
         }
-        return NSRect(x: center - 62, y: 28, width: 124, height: 142)
+        let size = CardMetrics.size(for: item.kind)
+        return NSRect(
+            x: center - size.width / 2,
+            y: CardMetrics.cardY(for: bounds.height, cardHeight: size.height),
+            width: size.width,
+            height: size.height
+        )
     }
 
     private func cardView(for id: ShelfItem.ID) -> ShelfCardView? {
         subviews.compactMap { $0 as? ShelfCardView }.first { $0.shelfItemID == id }
     }
 
+    private var contentRequiredHeight: CGFloat {
+        let tallest = store.visibleItems.map { CardMetrics.size(for: $0.kind).height }.max() ?? CardMetrics.height
+        return CardMetrics.panelHeight(forCardHeight: tallest)
+    }
+
+    private func syncPanelHeightIfNeeded() {
+        let required = contentRequiredHeight
+        let clipHeight = superview?.bounds.height ?? required
+        guard abs(clipHeight - required) > 0.5 else { return }
+        onRequestPanelHeight?(required)
+    }
+
     func updateViewport() {
         let items = store.visibleItems
         let visibleWidth = superview?.bounds.width ?? 900
         let requiredWidth = max(visibleWidth, 2400)
-        guard abs(frame.width - requiredWidth) > 0.5 else { return }
-        frame = NSRect(x: 0, y: 0, width: requiredWidth, height: 220)
+        let requiredHeight = contentRequiredHeight
+        let sizeChanged = abs(frame.width - requiredWidth) > 0.5 || abs(frame.height - requiredHeight) > 0.5
+        if sizeChanged {
+            frame = NSRect(x: 0, y: 0, width: requiredWidth, height: requiredHeight)
+        }
+        if let clip = superview as? NSClipView {
+            let targetY = max(0, frame.height - clip.bounds.height)
+            if abs(clip.bounds.origin.y - targetY) > 0.5 {
+                clip.setBoundsOrigin(NSPoint(x: clip.bounds.origin.x, y: targetY))
+            }
+        }
+        syncPanelHeightIfNeeded()
 
         for (index, item) in items.enumerated() {
             cardView(for: item.id)?.frame = frameForItem(item, index: index, count: items.count)
         }
-        plusButton?.frame.origin.x = bounds.width - 88
         hintLabel?.frame.origin.x = bounds.midX - 170
-        needsDisplay = true
+        if sizeChanged { needsDisplay = true }
+    }
+
+    func beginEditing(itemID: ShelfItem.ID) {
+        cardView(for: itemID)?.beginNoteEditing()
     }
 
     func reloadCards() {
@@ -163,14 +226,13 @@ final class CardContainerView: NSView {
             reorderID = nil
         }
 
-        plusButton?.removeFromSuperview()
         hintLabel?.removeFromSuperview()
-        plusButton = nil
         hintLabel = nil
 
         let visibleWidth = superview?.bounds.width ?? 900
         let requiredWidth = max(visibleWidth, 2400)
-        frame = NSRect(x: 0, y: 0, width: requiredWidth, height: 220)
+        frame = NSRect(x: 0, y: 0, width: requiredWidth, height: contentRequiredHeight)
+        syncPanelHeightIfNeeded()
 
         for (index, item) in items.enumerated() {
             let card: ShelfCardView
@@ -185,18 +247,6 @@ final class CardContainerView: NSView {
                 card.frame = frameForItem(item, index: index, count: items.count)
             }
         }
-
-        let plus = NSButton(title: "+", target: self, action: #selector(showNewCardMenu(_:)))
-        plus.frame = NSRect(x: bounds.width - 88, y: 72, width: 56, height: 56)
-        plus.font = .systemFont(ofSize: 27, weight: .light)
-        plus.bezelStyle = .circular
-        plus.wantsLayer = true
-        plus.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.2).cgColor
-        plus.layer?.borderColor = NSColor.white.withAlphaComponent(0.45).cgColor
-        plus.layer?.borderWidth = 1
-        plus.toolTip = "新建卡片"
-        plusButton = plus
-        containerAdd(plus)
 
         if items.isEmpty {
             let hint = NSTextField(labelWithString: "拖入文件或应用，点击 + 新建卡片")
@@ -227,14 +277,15 @@ final class CardContainerView: NSView {
         addSubview(view)
     }
 
-    @objc private func showNewCardMenu(_ sender: NSButton) {
+    @objc func showNewCardMenu(_ sender: NSButton) {
         let menu = NSMenu()
         for (title, action) in [
             ("新建便签", #selector(newNote)),
             ("新建待办事项", #selector(newTodo)),
             ("添加应用…", #selector(addApplication)),
             ("添加最近文件卡片", #selector(addRecentFilesCard)),
-            ("搜索与归档…", #selector(openLibrary))
+            ("搜索与归档…", #selector(openLibrary)),
+            ("日历历史…", #selector(openCalendar))
         ] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
@@ -261,6 +312,10 @@ final class CardContainerView: NSView {
 
     @objc private func openLibrary() {
         onAction?(.openLibrary)
+    }
+
+    @objc private func openCalendar() {
+        onAction?(.openCalendar)
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

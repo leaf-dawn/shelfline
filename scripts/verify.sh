@@ -11,3 +11,4 @@ fi
 swift test
 ./scripts/build-app.sh
 ./scripts/ui-smoke.sh
+./scripts/package-mac.sh
