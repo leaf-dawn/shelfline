@@ -8,11 +8,11 @@ final class ShelfCardView: NSView, NSDraggingSource {
     private let store: ShelfStore
     private let actions: ShelfCardActionController
     private let imageView = NSImageView()
-    private let titleLabel = NSTextField(labelWithString: "")
+    private let titleLabel = PassiveLabel(labelWithString: "")
     private let removeButton = NSButton()
     private let pinIndicator = NSView()
     private let paperclipView = NSImageView()
-    private let stackLabel = NSTextField(labelWithString: "")
+    private let stackLabel = PassiveLabel(labelWithString: "")
     private let previousPageButton = NSButton(title: "‹", target: nil, action: nil)
     private let nextPageButton = NSButton(title: "›", target: nil, action: nil)
     private var excerptLabel: NSTextField?
@@ -109,7 +109,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
             imageView.isHidden = true
             titleLabel.isHidden = true
         } else if item.kind == .note || item.kind == .recentFiles {
-            let excerpt = NSTextField(wrappingLabelWithString: excerptText(for: item))
+            let excerpt = PassiveLabel(wrappingLabelWithString: excerptText(for: item))
             excerpt.alignment = .left
             excerpt.maximumNumberOfLines = 4
             excerptLabel = excerpt
@@ -703,6 +703,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
         NotificationCenter.default.post(name: .shelflineCardEditingDidBegin, object: itemID.uuidString)
         needsDisplay = true
 
+        window?.makeFirstResponder(noteTextView)
         DispatchQueue.main.async { [weak self] in
             guard let self, let textView = self.noteTextView else { return }
             self.window?.makeFirstResponder(textView)
@@ -761,7 +762,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
         noteScrollView = scrollView
         noteTextView = textView
 
-        let placeholder = NSTextField(labelWithString: "写点什么…")
+        let placeholder = PassiveLabel(labelWithString: "写点什么…")
         placeholder.frame = NSRect(x: inset + 5, y: editorFrame.maxY - 24, width: 160, height: 18)
         placeholder.font = .systemFont(ofSize: 15)
         placeholder.textColor = bodyColor.withAlphaComponent(0.35)
@@ -785,7 +786,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
         addSubview(cancelButton)
         cancelNoteButton = cancelButton
 
-        let hint = NSTextField(labelWithString: "⌘↩ 保存 · esc 取消")
+        let hint = PassiveLabel(labelWithString: "⌘↩ 保存 · esc 取消")
         hint.frame = NSRect(x: inset + 64, y: 15, width: 130, height: 16)
         hint.font = .systemFont(ofSize: 10, weight: .medium)
         hint.textColor = bodyColor.withAlphaComponent(0.45)
@@ -905,7 +906,7 @@ private final class TodoRowView: NSView {
     }
 
     let role: Role
-    let label = NSTextField(labelWithString: "")
+    let label = PassiveLabel(labelWithString: "")
     var onToggle: (() -> Void)?
     var onDelete: (() -> Void)?
 
@@ -1050,4 +1051,8 @@ private final class TodoCheckboxButton: NSButton {
         tint.withAlphaComponent(0.9).setStroke()
         check.stroke()
     }
+}
+
+private final class PassiveLabel: NSTextField {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

@@ -7,6 +7,8 @@ final class LinePanelController: NSObject {
 
     private let store: ShelfStore
     private let panel: KeyablePanel
+
+    var testPanelWindow: NSWindow? { panel }
     private let stripView: CardStripView
     private var mouseMonitor: Any?
     private var keyMonitor: Any?
