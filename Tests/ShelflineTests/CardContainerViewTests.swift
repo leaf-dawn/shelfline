@@ -190,6 +190,21 @@ final class CardContainerViewTests: XCTestCase {
         XCTAssertEqual(card.frame.height, CardMetrics.noteSize.height, accuracy: 0.001)
     }
 
+    func testDraggingTallCardKeepsItsVerticalPosition() {
+        let (store, container, _) = makeContainer()
+        let note = store.addNote(text: "拖动时保持高度")
+        container.reloadCards()
+        let card = cardView(for: note.id, in: container)
+        let originalY = card.frame.minY
+
+        container.beginReorder(id: note.id, at: NSPoint(x: card.frame.midX, y: 100))
+        container.updateReorder(id: note.id, at: NSPoint(x: card.frame.midX + 240, y: 100))
+
+        XCTAssertEqual(card.frame.minY, originalY, accuracy: 0.001, "拖拽中高卡片不应上下跳动")
+        XCTAssertEqual(card.frame.height, CardMetrics.noteSize.height, accuracy: 0.001)
+        container.cancelReorder()
+    }
+
     private func makeContainer() -> (ShelfStore, CardContainerView, NSScrollView) {
         let store = ShelfStore(preview: true)
         let container = CardContainerView(store: store)

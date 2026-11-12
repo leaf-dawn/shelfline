@@ -79,7 +79,7 @@ final class CardContainerView: NSView {
         let size = dragged.frame.size
         dragged.frame = NSRect(
             x: center - size.width / 2,
-            y: CardMetrics.cardY(for: bounds.height),
+            y: CardMetrics.cardY(for: bounds.height, cardHeight: size.height),
             width: size.width,
             height: size.height
         )
