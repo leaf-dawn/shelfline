@@ -20,12 +20,41 @@ enum CardMetrics {
     static let cardTopOffsetFromTop: CGFloat = 50
     static let cardBottomPadding: CGFloat = 4
 
+    static let noteMinHeight: CGFloat = noteHeight
+    static let noteMaxHeight: CGFloat = 460
+    static let noteTextInset: CGFloat = 16
+    static let noteTextTopInset: CGFloat = 62
+    static let noteTextBottomInset: CGFloat = 62
+
     static func size(for kind: ShelfItemKind) -> NSSize {
         switch kind {
         case .todo: return todoSize
         case .note: return noteSize
         default: return size
         }
+    }
+
+    static func size(for item: ShelfItem) -> NSSize {
+        guard item.kind == .note else { return size(for: item.kind) }
+        return NSSize(width: wideWidth, height: noteHeight(for: item.text ?? ""))
+    }
+
+    static func noteHeight(for text: String) -> CGFloat {
+        guard !text.isEmpty else { return noteMinHeight }
+        let width = wideWidth - noteTextInset * 2
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 4
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: DesignTokens.Typography.cardBody,
+            .paragraphStyle: paragraph
+        ]
+        let measured = (text as NSString).boundingRect(
+            with: NSSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: attributes
+        ).height
+        let height = ceil(measured) + noteTextTopInset + noteTextBottomInset
+        return min(noteMaxHeight, max(noteMinHeight, height))
     }
 
     static func paperclipFrame(for size: NSSize) -> NSRect {

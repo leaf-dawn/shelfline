@@ -223,6 +223,18 @@ final class CardContainerViewTests: XCTestCase {
         XCTAssertEqual(card.frame.height, CardMetrics.noteSize.height, accuracy: 0.001)
     }
 
+    func testLongNoteCardGrowsToFitContent() {
+        let (store, container, _) = makeContainer()
+        let text = (1...14).map { "第 \($0) 行便签内容" }.joined(separator: "\n")
+        let note = store.addNote(text: text)
+        container.reloadCards()
+        let card = cardView(for: note.id, in: container)
+        let expected = CardMetrics.size(for: note).height
+        XCTAssertGreaterThan(expected, CardMetrics.noteSize.height)
+        XCTAssertEqual(card.frame.height, expected, accuracy: 0.001)
+        XCTAssertEqual(container.bounds.height, CardMetrics.panelHeight(forCardHeight: expected), accuracy: 0.001)
+    }
+
     func testDraggingTallCardKeepsItsVerticalPosition() {
         let (store, container, _) = makeContainer()
         let note = store.addNote(text: "拖动时保持高度")

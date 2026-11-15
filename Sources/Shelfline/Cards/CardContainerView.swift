@@ -172,7 +172,7 @@ final class CardContainerView: NSView {
         } else {
             center = range.minimum + 0.5 * (range.maximum - range.minimum)
         }
-        let size = CardMetrics.size(for: item.kind)
+        let size = CardMetrics.size(for: item)
         return NSRect(
             x: center - size.width / 2,
             y: CardMetrics.cardY(for: bounds.height, cardHeight: size.height),
@@ -186,7 +186,7 @@ final class CardContainerView: NSView {
     }
 
     private var contentRequiredHeight: CGFloat {
-        let tallest = store.visibleItems.map { CardMetrics.size(for: $0.kind).height }.max() ?? CardMetrics.height
+        let tallest = store.visibleItems.map { CardMetrics.size(for: $0).height }.max() ?? CardMetrics.height
         return CardMetrics.panelHeight(forCardHeight: tallest)
     }
 

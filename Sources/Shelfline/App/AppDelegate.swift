@@ -52,6 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if let argument = CommandLine.arguments.first(where: { $0.hasPrefix("--render-preview=") }) {
             let note = store.addNote(text: "把灵感挂在屏幕顶部\n单击编辑，拖出文字")
+            if CommandLine.arguments.contains("--exercise-long-note") {
+                store.addNote(text: "# 项目复盘\n**本周重点**：把卡片系统做扎实\n- [x] 统一点击语义\n- [ ] 便签支持 Markdown 预览\n- 待办卡片行内编辑\n> 保持专注，少做一点但做透\n`⌘K` 打开命令面板")
+            }
             let info = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
             store.addFile(url: info, kind: .file, origin: .manual)
             let todo = store.addTodo(todos: [

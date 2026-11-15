@@ -54,7 +54,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
         renderedPath = item.path
         let tilts: [CGFloat] = [-0.012, 0.008, -0.006, 0.01, 0.003]
         baseTilt = tilts[abs(item.id.uuidString.hashValue) % tilts.count]
-        super.init(frame: NSRect(origin: .zero, size: CardMetrics.size(for: item.kind)))
+        super.init(frame: NSRect(origin: .zero, size: CardMetrics.size(for: item)))
         actions.onOpenRecentFiles = { [weak self] in
             self?.containerView?.onAction?(.openRecentFiles)
         }
@@ -126,10 +126,16 @@ final class ShelfCardView: NSView, NSDraggingSource {
             } else {
                 imageView.isHidden = true
                 excerpt.frame = item.kind == .note
-                    ? NSRect(x: 16, y: 62, width: bounds.width - 32, height: bounds.height - 124)
+                    ? NSRect(x: CardMetrics.noteTextInset, y: 62, width: bounds.width - CardMetrics.noteTextInset * 2, height: bounds.height - 124)
                     : NSRect(x: 15, y: 62, width: 120, height: 76)
                 excerpt.font = DesignTokens.Typography.cardBody
-                excerpt.textColor = NSColor(calibratedRed: 0.25, green: 0.22, blue: 0.15, alpha: 1)
+                if item.kind == .note {
+                    excerpt.maximumNumberOfLines = 0
+                    excerpt.lineBreakMode = .byTruncatingTail
+                    excerpt.attributedStringValue = notePreview(for: item)
+                } else {
+                    excerpt.textColor = NSColor(calibratedRed: 0.25, green: 0.22, blue: 0.15, alpha: 1)
+                }
             }
         } else {
             configureImage(for: item)
@@ -214,7 +220,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
             stackLabel.isHidden = true
         }
 
-        paperclipView.frame = CardMetrics.paperclipFrame(for: CardMetrics.size(for: item.kind))
+        paperclipView.frame = CardMetrics.paperclipFrame(for: bounds.size)
         paperclipView.imageScaling = .scaleProportionallyUpOrDown
         paperclipView.image = NSImage(systemSymbolName: "paperclip", accessibilityDescription: "回形针")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 40, weight: .regular))
@@ -256,6 +262,33 @@ final class ShelfCardView: NSView, NSDraggingSource {
         }
     }
 
+    private func notePreview(for item: ShelfItem) -> NSAttributedString {
+        let color = AppearanceController.shared.bodyTextColor(for: .note)
+        let text = item.text ?? ""
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return NSAttributedString(string: "双击写点什么…", attributes: [
+                .font: DesignTokens.Typography.cardBody,
+                .foregroundColor: color.withAlphaComponent(0.4)
+            ])
+        }
+        return NoteMarkdown.render(text, color: color)
+    }
+
+    private func layoutNoteText() {
+        guard let excerptLabel, renderedKind == .note else { return }
+        excerptLabel.frame = NSRect(
+            x: CardMetrics.noteTextInset,
+            y: CardMetrics.noteTextTopInset,
+            width: max(0, bounds.width - CardMetrics.noteTextInset * 2),
+            height: max(0, bounds.height - CardMetrics.noteTextTopInset - CardMetrics.noteTextBottomInset)
+        )
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        layoutNoteText()
+    }
+
     private func updateStackControls() {
         let count = store.stackCount(for: itemID)
         let hidden = count < 2
@@ -280,9 +313,11 @@ final class ShelfCardView: NSView, NSDraggingSource {
         let appearance = AppearanceController.shared
         layer?.backgroundColor = appearance.cardColor(for: item.kind).cgColor
         titleLabel.textColor = appearance.titleColor
-        excerptLabel?.textColor = item.kind == .note
-            ? appearance.bodyTextColor(for: item.kind)
-            : .secondaryLabelColor
+        if item.kind == .note {
+            excerptLabel?.attributedStringValue = notePreview(for: item)
+        } else {
+            excerptLabel?.textColor = .secondaryLabelColor
+        }
         updateStackControls()
     }
 
@@ -291,7 +326,11 @@ final class ShelfCardView: NSView, NSDraggingSource {
         toolTip = "\(toolTipText(for: item))\n拖拽移动，Option + 拖拽叠放"
         titleLabel.stringValue = item.title
         titleLabel.isHidden = item.kind == .todo
-        excerptLabel?.stringValue = excerptText(for: item)
+        if item.kind == .note {
+            excerptLabel?.attributedStringValue = notePreview(for: item)
+        } else {
+            excerptLabel?.stringValue = excerptText(for: item)
+        }
         pinIndicator.isHidden = !item.isPinned
         applyAppearance(for: item)
         if item.kind == .todo {
