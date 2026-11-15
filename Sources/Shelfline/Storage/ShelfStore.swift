@@ -16,6 +16,23 @@ final class ShelfStore {
     private var lastRemoved: ShelfItem?
     private var orderedIDs: [UUID] = []
     private var revision = 0
+    private var committedSnapshot: UndoSnapshot?
+    private var undoStack: [UndoSnapshot] = []
+    private var redoStack: [UndoSnapshot] = []
+    private var isRestoringSnapshot = false
+    private static let undoLimit = 40
+
+    private struct UndoSnapshot {
+        var items: [ShelfItem]
+        var recentFiles: [ShelfItem]
+        var deletedItems: [ShelfItem]
+        var noteDraft: String?
+        var customGroups: [String]
+        var customTags: [String]
+        var hiddenPaths: Set<String>
+        var orderedIDs: [UUID]
+        var lastRemoved: ShelfItem?
+    }
 
     init(preview: Bool = false, stateURL: URL? = nil) {
         isPreview = preview
@@ -38,7 +55,11 @@ final class ShelfStore {
             NSLog("Shelfline 无法创建状态目录: \(error.localizedDescription)")
         }
         if !preview { load() }
+        committedSnapshot = currentSnapshot()
     }
+
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
 
     var sortedItems: [ShelfItem] {
         let order = Dictionary(uniqueKeysWithValues: orderedIDs.enumerated().map { ($1, $0) })
@@ -129,7 +150,7 @@ final class ShelfStore {
         if !orderedIDs.contains(item.id) { orderedIDs.append(item.id) }
         recordRecent(item)
         trim()
-        commit()
+        commit(undoable: origin == .manual)
     }
 
     func restoreFile(id: ShelfItem.ID) {
@@ -425,12 +446,20 @@ final class ShelfStore {
         if let path = item.path, item.origin != .manual && item.origin != .clipboard {
             hiddenPaths.insert(path)
         }
+        NotificationCenter.default.post(
+            name: .shelflineItemDidRemove,
+            object: nil,
+            userInfo: ["title": item.title]
+        )
         commit()
     }
 
     func undoLastRemoval() {
-        guard let item = lastRemoved else { return }
-        restoreDeleted(id: item.id)
+        if canUndo {
+            undo()
+        } else if let item = lastRemoved {
+            restoreDeleted(id: item.id)
+        }
     }
 
     func restoreDeleted(id: ShelfItem.ID) {
@@ -557,10 +586,67 @@ final class ShelfStore {
         }
     }
 
-    private func commit() {
+    private func currentSnapshot() -> UndoSnapshot {
+        UndoSnapshot(
+            items: items,
+            recentFiles: recentFiles,
+            deletedItems: deletedItems,
+            noteDraft: noteDraft,
+            customGroups: customGroups,
+            customTags: customTags,
+            hiddenPaths: hiddenPaths,
+            orderedIDs: orderedIDs,
+            lastRemoved: lastRemoved
+        )
+    }
+
+    private func applyUndoSnapshot(_ snapshot: UndoSnapshot) {
+        items = snapshot.items
+        recentFiles = snapshot.recentFiles
+        deletedItems = snapshot.deletedItems
+        noteDraft = snapshot.noteDraft
+        customGroups = snapshot.customGroups
+        customTags = snapshot.customTags
+        hiddenPaths = snapshot.hiddenPaths
+        orderedIDs = snapshot.orderedIDs
+        lastRemoved = snapshot.lastRemoved
+    }
+
+    func undo() {
+        guard let snapshot = undoStack.popLast() else { return }
+        if let current = committedSnapshot { redoStack.append(current) }
+        isRestoringSnapshot = true
+        applyUndoSnapshot(snapshot)
+        isRestoringSnapshot = false
+        commit(undoable: false)
+    }
+
+    func redo() {
+        guard let snapshot = redoStack.popLast() else { return }
+        if let current = committedSnapshot { undoStack.append(current) }
+        isRestoringSnapshot = true
+        applyUndoSnapshot(snapshot)
+        isRestoringSnapshot = false
+        commit(undoable: false)
+    }
+
+    private func commit(undoable: Bool = true) {
+        if undoable, !isRestoringSnapshot, let previous = committedSnapshot {
+            undoStack.append(previous)
+            if undoStack.count > Self.undoLimit {
+                undoStack.removeFirst(undoStack.count - Self.undoLimit)
+            }
+            redoStack.removeAll()
+        }
         save()
+        committedSnapshot = currentSnapshot()
         didChange?()
         NotificationCenter.default.post(name: .shelflineStoreDidChange, object: nil)
+        NotificationCenter.default.post(
+            name: .shelflineUndoAvailabilityDidChange,
+            object: nil,
+            userInfo: ["canUndo": canUndo, "canRedo": canRedo]
+        )
     }
 
     private func save() {

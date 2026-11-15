@@ -22,6 +22,8 @@ final class LinePanelController: NSObject {
     private var transitionID = 0
     private var currentHeight = CardMetrics.panelHeight
     private var isEditingCard = false
+    private let undoToast = NSTextField(labelWithString: "")
+    private var undoToastTimer: Timer?
 
     init(store: ShelfStore) {
         self.store = store
@@ -48,6 +50,7 @@ final class LinePanelController: NSObject {
         stripView.onContentHeightRequest = { [weak self] height in
             self?.setPanelHeight(height)
         }
+        configureUndoToast()
 
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
             self?.checkMousePosition()
@@ -125,12 +128,21 @@ final class LinePanelController: NSObject {
             self.lastHover = Date()
             if self.hoveredItemID == nil { self.panel.resignKey() }
         })
+        observers.append(NotificationCenter.default.addObserver(
+            forName: .shelflineItemDidRemove,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self, let title = notification.userInfo?["title"] as? String else { return }
+            self.showUndoToast(title)
+        })
     }
 
     deinit {
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         hideTimer?.invalidate()
+        undoToastTimer?.invalidate()
         observers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
@@ -221,6 +233,49 @@ final class LinePanelController: NSObject {
         try? data.write(to: url)
     }
 
+    private func configureUndoToast() {
+        undoToast.font = .systemFont(ofSize: 11, weight: .medium)
+        undoToast.textColor = .labelColor
+        undoToast.alignment = .center
+        undoToast.wantsLayer = true
+        undoToast.layer?.cornerRadius = 8
+        undoToast.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.94).cgColor
+        undoToast.layer?.borderWidth = 1
+        undoToast.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.55).cgColor
+        undoToast.alphaValue = 0
+        undoToast.isHidden = true
+        undoToast.autoresizingMask = [.maxYMargin, .minXMargin, .maxXMargin]
+        stripView.addSubview(undoToast)
+    }
+
+    private func showUndoToast(_ title: String) {
+        guard isVisible else { return }
+        undoToastTimer?.invalidate()
+        undoToast.stringValue = "已取下「\(title)」 · ⌘Z 撤销"
+        let maxWidth = max(stripView.bounds.width - 64, 120)
+        let width = min(undoToast.intrinsicContentSize.width + 24, maxWidth)
+        undoToast.frame = NSRect(
+            x: (stripView.bounds.width - width) / 2,
+            y: 12,
+            width: width,
+            height: 24
+        )
+        undoToast.isHidden = false
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.14
+            undoToast.animator().alphaValue = 1
+        }
+        undoToastTimer = Timer.scheduledTimer(withTimeInterval: 1.8, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.28
+                self.undoToast.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in
+                self?.undoToast.isHidden = true
+            })
+        }
+    }
+
     private var isTypingInTextField: Bool {
         guard let responder = panel.firstResponder else { return false }
         return responder is NSTextView || responder is NSTextField
@@ -258,7 +313,11 @@ final class LinePanelController: NSObject {
             guard let id = stripView.selectedCard?.id ?? hoveredItemID else { return event }
             store.remove(id: id)
         case 6 where event.modifierFlags.contains(.command):
-            store.undoLastRemoval()
+            if event.modifierFlags.contains(.shift) {
+                store.redo()
+            } else {
+                store.undo()
+            }
         case 53:
             if stripView.isFilteringCards {
                 stripView.endFilter()
