@@ -195,6 +195,10 @@ final class LinePanelController: NSObject {
         stripView.beginEditing(itemID: itemID)
     }
 
+    func beginAddingTodo(itemID: ShelfItem.ID) {
+        stripView.beginAddingTodo(itemID: itemID)
+    }
+
     func revealItem(id: ShelfItem.ID) {
         store.revealStackItem(id: id)
         show()

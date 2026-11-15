@@ -94,6 +94,10 @@ final class CardStripView: NSView {
         container.beginEditing(itemID: itemID)
     }
 
+    func beginAddingTodo(itemID: ShelfItem.ID) {
+        container.beginAddingTodo(itemID: itemID)
+    }
+
     func autoScrollIfNeeded(screenPoint: NSPoint) {
         guard let window else { return }
         let windowPoint = window.convertFromScreen(NSRect(origin: screenPoint, size: .zero)).origin

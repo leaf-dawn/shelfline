@@ -8,8 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var hotkeyController = HotkeyController()
     private var hotkeySettingsController: HotkeySettingsController?
     private var lineController: LinePanelController?
-    private var noteEditor: NoteEditorController?
-    private var todoEditor: TodoEditorController?
+
     private var recentFilesController: RecentFilesController?
     private var libraryController: LibraryController?
     private var calendarController: CalendarController?
@@ -211,26 +210,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func newNote() {
-        noteEditor = NoteEditorController(
-            text: store.noteDraft ?? "",
-            onSave: { [weak self] text in
-                self?.store.addNote(text: text)
-                self?.lineController?.show()
-            },
-            onDraftChange: { [weak self] text in
-                self?.store.updateNoteDraft(text)
-            }
-        )
-        noteEditor?.show()
+        let item = store.addNote(text: "")
+        lineController?.revealItem(id: item.id)
+        DispatchQueue.main.async { [weak self] in
+            self?.lineController?.beginEditing(itemID: item.id)
+        }
     }
 
     @objc private func newTodo() {
         let item = store.addTodo()
-        lineController?.show()
-        todoEditor = TodoEditorController(todos: item.todos ?? []) { [weak self] todos in
-            self?.store.updateTodos(id: item.id, todos: todos)
+        lineController?.revealItem(id: item.id)
+        DispatchQueue.main.async { [weak self] in
+            self?.lineController?.beginAddingTodo(itemID: item.id)
         }
-        todoEditor?.show()
     }
 
     @objc private func addApplications() {

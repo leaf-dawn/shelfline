@@ -854,6 +854,8 @@ final class ShelfCardView: NSView, NSDraggingSource {
         updateHover()
         if shouldSave {
             store.updateNote(id: itemID, text: text)
+        } else if (store.item(id: itemID)?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            store.remove(id: itemID)
         }
     }
 }

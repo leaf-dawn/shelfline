@@ -181,6 +181,39 @@ final class CardContainerViewTests: XCTestCase {
         XCTAssertTrue(card.subviews.allSatisfy { !($0 is NSScrollView) }, "取消后不应残留编辑器")
     }
 
+    func testCancellingEmptyNewNoteRemovesCard() {
+        let (store, container, _) = makeContainer()
+        let note = store.addNote(text: "")
+        container.reloadCards()
+        let card = cardView(for: note.id, in: container)
+        card.beginNoteEditing()
+
+        guard let textView = card.subviews
+            .compactMap({ ($0 as? NSScrollView)?.documentView as? NSTextView })
+            .first else {
+            XCTFail("找不到内联编辑器")
+            return
+        }
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}",
+            isARepeat: false,
+            keyCode: 53
+        ) else {
+            XCTFail("无法合成 esc 事件")
+            return
+        }
+        textView.keyDown(with: event)
+
+        XCTAssertNil(store.item(id: note.id), "新建的空便签取消后不应留下空卡片")
+    }
+
     func testNoteCardUsesWideSize() {
         let (store, container, _) = makeContainer()
         let note = store.addNote(text: "宽卡片")

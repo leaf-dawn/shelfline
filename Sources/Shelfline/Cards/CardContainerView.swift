@@ -212,6 +212,10 @@ final class CardContainerView: NSView {
         cardView(for: itemID)?.beginNoteEditing()
     }
 
+    func beginAddingTodo(itemID: ShelfItem.ID) {
+        cardView(for: itemID)?.addTodoRow()
+    }
+
     func reloadCards() {
         let items = store.visibleItems
         let itemIDs = Set(items.map(\.id))

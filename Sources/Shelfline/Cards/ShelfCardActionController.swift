@@ -6,7 +6,6 @@ final class ShelfCardActionController: NSObject {
 
     private let itemID: ShelfItem.ID
     private let store: ShelfStore
-    private var noteEditor: NoteEditorController?
     private var todoEditor: TodoEditorController?
 
     init(itemID: ShelfItem.ID, store: ShelfStore) {
@@ -90,15 +89,7 @@ final class ShelfCardActionController: NSObject {
 
     @objc func editNote() {
         guard let item = store.item(id: itemID), item.kind == .note else { return }
-        if let onEditInlineNote {
-            onEditInlineNote()
-            return
-        }
-        let editor = NoteEditorController(text: item.text ?? "") { [weak self] text in
-            self?.store.updateNote(id: item.id, text: text)
-        }
-        noteEditor = editor
-        editor.show()
+        onEditInlineNote?()
     }
 
     @objc func editTodo() {
