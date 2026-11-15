@@ -11,6 +11,7 @@ enum CardMetrics {
     static let noteHeight: CGFloat = 243
     static let noteSize = NSSize(width: wideWidth, height: noteHeight)
     static let todoSize = NSSize(width: wideWidth, height: height)
+    static let recentSize = NSSize(width: wideWidth, height: 200)
     static let edgeMargin: CGFloat = 116
     static let ropeY: CGFloat = 182
     static let paperclipFrame = NSRect(x: 61, y: 130, width: 28, height: 64)
@@ -30,6 +31,7 @@ enum CardMetrics {
         switch kind {
         case .todo: return todoSize
         case .note: return noteSize
+        case .recentFiles: return recentSize
         default: return size
         }
     }

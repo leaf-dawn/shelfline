@@ -23,11 +23,24 @@ final class ShelfCardView: NSView, NSDraggingSource {
     private var isCancellingTodoEdit = false
     private let todoProgressView = TodoProgressView()
     private let todoProgressLabel = PassiveLabel(labelWithString: "")
+    private let applicationStatusLabel = PassiveLabel(labelWithString: "")
+    private var recentRows: [RecentFileRowView] = []
+    private var recentEmptyLabel: PassiveLabel?
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var todoDragIndex: Int?
     private var todoDragOriginIndex: Int?
     private var todoDragOrder: [TodoItem]?
 
     var todoProgressFraction: CGFloat { todoProgressView.progress }
+    var recentRowTitles: [String] { recentRows.map(\.file.title) }
+    var applicationStatusText: String { applicationStatusLabel.stringValue }
+    var isRecentEmptyStateVisible: Bool { recentEmptyLabel.map { !$0.isHidden } ?? false }
+
+    deinit {
+        for observer in workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+    }
 
     var hasOverflowTodoRow: Bool {
         todoRows.contains { row in
@@ -122,14 +135,8 @@ final class ShelfCardView: NSView, NSDraggingSource {
             excerptLabel = excerpt
             addSubview(excerpt)
             if item.kind == .recentFiles {
-                imageView.frame = NSRect(x: 56, y: 102, width: 38, height: 32)
-                imageView.layer?.borderWidth = 0
-                imageView.contentTintColor = NSColor(calibratedRed: 0.18, green: 0.48, blue: 0.65, alpha: 1)
-                imageView.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: "最近文件")
-                excerpt.frame = NSRect(x: 14, y: 62, width: 122, height: 36)
-                excerpt.font = .systemFont(ofSize: 11.5)
-                excerpt.textColor = .secondaryLabelColor
-                excerpt.maximumNumberOfLines = 2
+                imageView.isHidden = true
+                excerpt.isHidden = true
             } else {
                 imageView.isHidden = true
                 excerpt.frame = item.kind == .note
@@ -250,10 +257,22 @@ final class ShelfCardView: NSView, NSDraggingSource {
             addSubview(todoProgressLabel)
         }
 
+        if item.kind == .application {
+            applicationStatusLabel.frame = NSRect(x: 8, y: 8, width: bounds.width - 16, height: 14)
+            applicationStatusLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
+            applicationStatusLabel.alignment = .center
+            addSubview(applicationStatusLabel)
+            updateApplicationStatus()
+            observeApplicationChanges()
+        }
+
         updateStackControls()
         applyAppearance(for: item)
         if item.kind == .todo {
             configureTodoRows()
+        }
+        if item.kind == .recentFiles {
+            configureRecentRows()
         }
     }
 
@@ -261,8 +280,13 @@ final class ShelfCardView: NSView, NSDraggingSource {
         switch item.kind {
         case .note: return "单击即可编辑"
         case .todo: return "点圆圈完成 · 点文字修改 · 悬停 ＋ 新增"
-        case .recentFiles: return "单击查看最近文件"
-        case .application: return "单击打开 \(item.title)"
+        case .recentFiles: return "单击条目打开 · 右键显示菜单"
+        case .application:
+            if let url = item.url,
+               let version = Bundle(url: url)?.infoDictionary?["CFBundleShortVersionString"] as? String {
+                return "单击打开 \(item.title) · 版本 \(version)"
+            }
+            return "单击打开 \(item.title)"
         default: return "单击打开 · ⌥ 单击快速预览"
         }
     }
@@ -343,6 +367,8 @@ final class ShelfCardView: NSView, NSDraggingSource {
         titleLabel.isHidden = item.kind == .todo
         if item.kind == .note {
             excerptLabel?.attributedStringValue = notePreview(for: item)
+        } else if item.kind == .recentFiles {
+            configureRecentRows()
         } else {
             excerptLabel?.stringValue = excerptText(for: item)
         }
@@ -350,6 +376,9 @@ final class ShelfCardView: NSView, NSDraggingSource {
         applyAppearance(for: item)
         if item.kind == .todo {
             configureTodoRows()
+        }
+        if item.kind == .application {
+            updateApplicationStatus()
         }
         guard renderedPath != item.path || renderedKind != item.kind else { return }
         renderedPath = item.path
@@ -491,6 +520,79 @@ final class ShelfCardView: NSView, NSDraggingSource {
 
     }
 
+    private func configureRecentRows() {
+        guard renderedKind == .recentFiles else { return }
+        let files = Array(store.sortedRecentFiles.prefix(4))
+        if files.map(\.id) != recentRows.map(\.file.id) {
+            for row in recentRows {
+                row.removeFromSuperview()
+            }
+            recentRows.removeAll()
+            let rowHeight = RecentFileRowView.rowHeight
+            let width = max(60, bounds.width - 24)
+            for (index, file) in files.enumerated() {
+                let row = RecentFileRowView(file: file, width: width)
+                row.frame = NSRect(
+                    x: 12,
+                    y: 138 - CGFloat(index) * (rowHeight + 2),
+                    width: width,
+                    height: rowHeight
+                )
+                addSubview(row, positioned: .below, relativeTo: paperclipView)
+                recentRows.append(row)
+            }
+        }
+
+        let emptyLabel: PassiveLabel
+        if let existing = recentEmptyLabel {
+            emptyLabel = existing
+        } else {
+            let label = PassiveLabel(labelWithString: "暂无最近文件\n拖入文件后会出现在这里")
+            label.alignment = .center
+            label.font = .systemFont(ofSize: 11)
+            label.textColor = .secondaryLabelColor
+            label.maximumNumberOfLines = 2
+            addSubview(label, positioned: .below, relativeTo: paperclipView)
+            recentEmptyLabel = label
+            emptyLabel = label
+        }
+        emptyLabel.frame = NSRect(x: 18, y: 96, width: max(40, bounds.width - 36), height: 34)
+        emptyLabel.isHidden = !files.isEmpty
+    }
+
+    private func recentRow(at point: NSPoint) -> RecentFileRowView? {
+        recentRows.first { $0.frame.contains(point) }
+    }
+
+    private func observeApplicationChanges() {
+        guard workspaceObservers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        let names: [Notification.Name] = [
+            NSWorkspace.didLaunchApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification
+        ]
+        for name in names {
+            workspaceObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.updateApplicationStatus()
+            })
+        }
+    }
+
+    private func updateApplicationStatus() {
+        guard renderedKind == .application, let url = store.item(id: itemID)?.url else {
+            applicationStatusLabel.stringValue = ""
+            return
+        }
+        let target = url.standardizedFileURL
+        let isRunning = NSWorkspace.shared.runningApplications.contains {
+            $0.bundleURL?.standardizedFileURL == target
+        }
+        applicationStatusLabel.stringValue = isRunning ? "● 运行中" : "单击打开"
+        applicationStatusLabel.textColor = isRunning
+            ? NSColor.systemGreen
+            : AppearanceController.shared.titleColor.withAlphaComponent(0.5)
+    }
+
     private func configureImage(for item: ShelfItem) {
         guard let url = item.url else { return }
         if item.kind == .image, let image = NSImage(contentsOf: url) {
@@ -622,6 +724,12 @@ final class ShelfCardView: NSView, NSDraggingSource {
             let point = convert(event.locationInWindow, from: nil)
             _ = handleTodoClick(at: point)
             return
+        }
+        if item.kind == .recentFiles {
+            if let row = recentRow(at: convert(event.locationInWindow, from: nil)) {
+                row.open()
+                return
+            }
         }
         if event.modifierFlags.contains(.option), item.url != nil {
             actions.preview()
@@ -918,6 +1026,10 @@ final class ShelfCardView: NSView, NSDraggingSource {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let item = store.item(id: itemID) else { return nil }
+        if item.kind == .recentFiles,
+           let row = recentRow(at: convert(event.locationInWindow, from: nil)) {
+            return row.contextMenu()
+        }
         return actions.menu(for: item)
     }
 
@@ -1412,6 +1524,96 @@ private final class TodoProgressView: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private final class RecentFileRowView: NSView {
+    static let rowHeight: CGFloat = 22
+
+    let file: ShelfItem
+    private let iconView = NSImageView()
+    private let nameLabel = PassiveLabel(labelWithString: "")
+    private var trackingArea: NSTrackingArea?
+
+    init(file: ShelfItem, width: CGFloat) {
+        self.file = file
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: Self.rowHeight))
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.backgroundColor = NSColor.clear.cgColor
+        toolTip = file.path
+
+        iconView.frame = NSRect(x: 4, y: (Self.rowHeight - 16) / 2, width: 16, height: 16)
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        if let url = file.url {
+            iconView.image = NSWorkspace.shared.icon(forFile: url.path)
+        }
+        addSubview(iconView)
+
+        nameLabel.frame = NSRect(x: 24, y: 2, width: max(20, width - 28), height: 18)
+        nameLabel.font = .systemFont(ofSize: 12)
+        nameLabel.textColor = AppearanceController.shared.titleColor.withAlphaComponent(0.82)
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.stringValue = file.title
+        addSubview(nameLabel)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.055).cgColor
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    func open() {
+        guard let url = file.url else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func reveal() {
+        guard let url = file.url else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func contextMenu() -> NSMenu {
+        let menu = NSMenu()
+        let openItem = NSMenuItem(title: "打开", action: #selector(openFromMenu), keyEquivalent: "")
+        openItem.target = self
+        menu.addItem(openItem)
+        let revealItem = NSMenuItem(title: "在访达中显示", action: #selector(revealFromMenu), keyEquivalent: "")
+        revealItem.target = self
+        menu.addItem(revealItem)
+        return menu
+    }
+
+    @objc private func openFromMenu() {
+        open()
+    }
+
+    @objc private func revealFromMenu() {
+        reveal()
+    }
 }
 
 private final class PassiveLabel: NSTextField {
