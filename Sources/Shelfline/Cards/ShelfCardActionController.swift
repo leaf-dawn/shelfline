@@ -21,7 +21,9 @@ final class ShelfCardActionController: NSObject {
             addMenuItem(menu, title: "编辑便签", action: #selector(editNote))
             addMenuItem(menu, title: "复制文字", action: #selector(copyContent))
         case .todo:
-            addMenuItem(menu, title: "编辑待办事项", action: #selector(editTodo))
+            if (item.todos?.count ?? 0) > 3 {
+                addMenuItem(menu, title: "查看全部待办…", action: #selector(editTodo))
+            }
             addMenuItem(menu, title: "复制待办事项", action: #selector(copyContent))
         case .recentFiles:
             addMenuItem(menu, title: "查看最近文件", action: #selector(openRecentFiles))

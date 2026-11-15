@@ -9,8 +9,9 @@ final class ShelfCardView: NSView, NSDraggingSource {
     private let actions: ShelfCardActionController
     private let imageView = NSImageView()
     private let titleLabel = PassiveLabel(labelWithString: "")
-    private let removeButton = NSButton()
     private let pinIndicator = NSView()
+    private let actionBar = NSView()
+    private var actionButtons: [NSButton] = []
     private let paperclipView = NSImageView()
     private let stackLabel = PassiveLabel(labelWithString: "")
     private let previousPageButton = NSButton(title: "‹", target: nil, action: nil)
@@ -33,7 +34,6 @@ final class ShelfCardView: NSView, NSDraggingSource {
     private enum DragMode { case reorder, external }
     private var didDrag = false
     private var dragMode: DragMode?
-    private var clickTimer: Timer?
     private var hasArrived = false
     private var isHovering = false
     private var mouseDownPoint = NSPoint.zero
@@ -98,8 +98,8 @@ final class ShelfCardView: NSView, NSDraggingSource {
         titleLabel.stringValue = item.title
         titleLabel.frame = item.kind == .todo
             ? NSRect(x: 12, y: 12, width: bounds.width - 24, height: 20)
-            : NSRect(x: 8, y: 12, width: bounds.width - 16, height: 34)
-        titleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
+            : NSRect(x: 8, y: 28, width: bounds.width - 16, height: 34)
+        titleLabel.font = DesignTokens.Typography.cardTitle
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.maximumNumberOfLines = item.kind == .todo ? 1 : 2
         titleLabel.alignment = .center
@@ -126,28 +126,14 @@ final class ShelfCardView: NSView, NSDraggingSource {
             } else {
                 imageView.isHidden = true
                 excerpt.frame = item.kind == .note
-                    ? NSRect(x: 16, y: 52, width: bounds.width - 32, height: bounds.height - 114)
+                    ? NSRect(x: 16, y: 62, width: bounds.width - 32, height: bounds.height - 124)
                     : NSRect(x: 15, y: 62, width: 120, height: 76)
-                excerpt.font = .systemFont(ofSize: 13.5)
+                excerpt.font = DesignTokens.Typography.cardBody
                 excerpt.textColor = NSColor(calibratedRed: 0.25, green: 0.22, blue: 0.15, alpha: 1)
             }
         } else {
             configureImage(for: item)
         }
-
-        removeButton.frame = NSRect(x: 9, y: bounds.height - 33, width: 22, height: 22)
-        removeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "取下")
-        removeButton.image?.size = NSSize(width: 10, height: 10)
-        removeButton.bezelStyle = .regularSquare
-        removeButton.isBordered = false
-        removeButton.wantsLayer = true
-        removeButton.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.35).cgColor
-        removeButton.layer?.cornerRadius = 11
-        removeButton.contentTintColor = .white
-        removeButton.alphaValue = 0
-        removeButton.target = actions
-        removeButton.action = #selector(ShelfCardActionController.remove)
-        addSubview(removeButton)
 
         pinIndicator.frame = NSRect(x: bounds.width - 18, y: bounds.height - 27, width: 8, height: 8)
         pinIndicator.wantsLayer = true
@@ -155,6 +141,56 @@ final class ShelfCardView: NSView, NSDraggingSource {
         pinIndicator.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
         pinIndicator.isHidden = !item.isPinned
         addSubview(pinIndicator)
+
+        let buttonSize = DesignTokens.Control.actionButtonSize
+        let barWidth = buttonSize * 4 + DesignTokens.Control.actionBarButtonGap * 3 + 8
+        actionBar.frame = NSRect(
+            x: (bounds.width - barWidth) / 2,
+            y: DesignTokens.Control.actionBarBottomInset,
+            width: barWidth,
+            height: DesignTokens.Control.actionBarHeight
+        )
+        actionBar.wantsLayer = true
+        actionBar.layer?.cornerRadius = DesignTokens.Radius.actionBar
+        actionBar.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.8).cgColor
+        actionBar.layer?.borderWidth = 0.5
+        actionBar.layer?.borderColor = NSColor.black.withAlphaComponent(0.07).cgColor
+        actionBar.layer?.shadowColor = NSColor.black.cgColor
+        actionBar.layer?.shadowOpacity = 0.08
+        actionBar.layer?.shadowRadius = 3
+        actionBar.layer?.shadowOffset = CGSize(width: 0, height: -1)
+        actionBar.alphaValue = 0
+        actionBar.isHidden = true
+        addSubview(actionBar)
+
+        let barActions: [(symbol: String, title: String, action: Selector)] = [
+            (primarySymbol(for: item.kind), "主要操作", #selector(runPrimaryAction)),
+            ("bell", "设置提醒", #selector(editReminder)),
+            ("archivebox", "归档", #selector(archiveCard)),
+            ("ellipsis", "更多操作", #selector(showMoreActions))
+        ]
+        for (index, entry) in barActions.enumerated() {
+            let button = NSButton()
+            button.frame = NSRect(
+                x: 4 + CGFloat(index) * (buttonSize + DesignTokens.Control.actionBarButtonGap),
+                y: (DesignTokens.Control.actionBarHeight - buttonSize) / 2,
+                width: buttonSize,
+                height: buttonSize
+            )
+            button.isBordered = false
+            button.bezelStyle = .regularSquare
+            button.image = NSImage(systemSymbolName: entry.symbol, accessibilityDescription: entry.title)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(
+                    pointSize: DesignTokens.Typography.actionIcon,
+                    weight: DesignTokens.Typography.actionWeight
+                ))
+            button.contentTintColor = NSColor(calibratedWhite: 0.28, alpha: 1)
+            button.toolTip = entry.title
+            button.target = self
+            button.action = entry.action
+            actionBar.addSubview(button)
+            actionButtons.append(button)
+        }
 
         previousPageButton.frame = NSRect(x: 12, y: 55, width: 22, height: 20)
         previousPageButton.target = self
@@ -175,6 +211,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
             previousPageButton.frame.origin.y = 9
             nextPageButton.frame.origin.y = 9
             stackLabel.frame.origin.y = 10
+            stackLabel.isHidden = true
         }
 
         paperclipView.frame = CardMetrics.paperclipFrame(for: CardMetrics.size(for: item.kind))
@@ -202,10 +239,10 @@ final class ShelfCardView: NSView, NSDraggingSource {
     private func toolTipText(for item: ShelfItem) -> String {
         switch item.kind {
         case .note: return "单击即可编辑"
-        case .todo: return "点圆圈完成，点文字编辑，点空白处新增"
+        case .todo: return "点圆圈完成 · 点文字修改 · 悬停 ＋ 新增"
         case .recentFiles: return "单击查看最近文件"
         case .application: return "单击打开 \(item.title)"
-        default: return item.title
+        default: return "单击打开 · ⌥ 单击快速预览"
         }
     }
 
@@ -326,18 +363,33 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     private func updateHover(pressed: Bool = false) {
-        guard !isEditingNote else { return }
-        let scale: CGFloat = pressed ? 0.97 : (isHovering ? 1.035 : 1)
+        guard !isEditingNote else {
+            updateActionBar(visible: false)
+            return
+        }
+        let scale: CGFloat = pressed ? DesignTokens.Control.pressedScale : (isHovering ? DesignTokens.Control.hoverScale : 1)
         var transform = CATransform3DMakeRotation(isHovering ? 0 : baseTilt, 0, 0, 1)
         transform = CATransform3DScale(transform, scale, scale, 1)
         guard let layer else { return }
         let animation = CABasicAnimation(keyPath: "transform")
         animation.fromValue = layer.presentation()?.transform ?? layer.transform
         animation.toValue = transform
-        animation.duration = pressed ? 0.12 : 0.2
+        animation.duration = pressed ? DesignTokens.Motion.press : DesignTokens.Motion.hover
         layer.transform = transform
         layer.add(animation, forKey: "hover-transform")
-        removeButton.animator().alphaValue = isHovering ? 1 : 0
+        updateActionBar(visible: isHovering && !pressed)
+    }
+
+    private func updateActionBar(visible: Bool) {
+        guard !actionBar.isHidden || visible else { return }
+        if visible { actionBar.isHidden = false }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = DesignTokens.Motion.actionBarFade
+            actionBar.animator().alphaValue = visible ? 1 : 0
+        } completionHandler: { [weak self] in
+            guard let self, !self.isHovering, !self.isEditingNote else { return }
+            self.actionBar.isHidden = true
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -382,10 +434,6 @@ final class ShelfCardView: NSView, NSDraggingSource {
 
     override func mouseDown(with event: NSEvent) {
         guard !isEditingNote else { return }
-        if event.clickCount > 1 {
-            clickTimer?.invalidate()
-            clickTimer = nil
-        }
         mouseDownPoint = convert(event.locationInWindow, from: nil)
         didDrag = false
         dragMode = nil
@@ -399,8 +447,6 @@ final class ShelfCardView: NSView, NSDraggingSource {
             guard hypot(point.x - mouseDownPoint.x, point.y - mouseDownPoint.y) > 4 else { return }
             didDrag = true
             dragMode = .reorder
-            clickTimer?.invalidate()
-            clickTimer = nil
             NotificationCenter.default.post(name: Notification.Name.shelflineCardReorderDidBegin, object: nil)
             containerView?.beginReorder(
                 id: itemID,
@@ -459,33 +505,15 @@ final class ShelfCardView: NSView, NSDraggingSource {
         }
         guard !didDrag, let item = store.item(id: itemID) else { return }
         if item.kind == .todo {
-            clickTimer?.invalidate()
-            clickTimer = nil
             let point = convert(event.locationInWindow, from: nil)
-            if !handleTodoClick(at: point) {
-                addTodoRow()
-            }
+            _ = handleTodoClick(at: point)
             return
         }
-        if item.kind == .note {
-            clickTimer?.invalidate()
-            clickTimer = nil
-            performPrimaryAction(for: item)
+        if event.modifierFlags.contains(.option), item.url != nil {
+            actions.preview()
             return
         }
-        if event.clickCount >= 2 {
-            clickTimer?.invalidate()
-            clickTimer = nil
-            performPrimaryAction(for: item)
-            return
-        }
-        clickTimer?.invalidate()
-        let timer = Timer(timeInterval: NSEvent.doubleClickInterval, repeats: false) { [weak self] _ in
-            self?.clickTimer = nil
-            self?.performPrimaryAction(for: item)
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        clickTimer = timer
+        performPrimaryAction(for: item)
     }
 
     private func performPrimaryAction(for item: ShelfItem) {
@@ -495,6 +523,34 @@ final class ShelfCardView: NSView, NSDraggingSource {
         case .recentFiles: actions.openRecentFiles()
         default: actions.open()
         }
+    }
+
+    private func primarySymbol(for kind: ShelfItemKind) -> String {
+        switch kind {
+        case .note: return "square.and.pencil"
+        case .todo: return "plus"
+        case .recentFiles: return "list.bullet"
+        case .application: return "arrow.up.forward.app"
+        default: return "eye"
+        }
+    }
+
+    @objc private func runPrimaryAction() {
+        guard let item = store.item(id: itemID) else { return }
+        performPrimaryAction(for: item)
+    }
+
+    @objc private func editReminder() {
+        actions.setReminder()
+    }
+
+    @objc private func archiveCard() {
+        actions.archive()
+    }
+
+    @objc private func showMoreActions(_ sender: NSButton) {
+        guard let item = store.item(id: itemID), let event = NSApp.currentEvent else { return }
+        NSMenu.popUpContextMenu(actions.menu(for: item), with: event, for: sender)
     }
 
     // MARK: - Todo rows
@@ -693,11 +749,9 @@ final class ShelfCardView: NSView, NSDraggingSource {
               let item = store.item(id: itemID), item.kind == .note else { return }
 
         isEditingNote = true
-        clickTimer?.invalidate()
-        clickTimer = nil
         titleLabel.isHidden = true
         excerptLabel?.isHidden = true
-        removeButton.isHidden = true
+        updateActionBar(visible: false)
 
         installInlineEditor()
         NotificationCenter.default.post(name: .shelflineCardEditingDidBegin, object: itemID.uuidString)
@@ -847,7 +901,6 @@ final class ShelfCardView: NSView, NSDraggingSource {
 
         titleLabel.isHidden = false
         excerptLabel?.isHidden = false
-        removeButton.isHidden = false
         isEditingNote = false
         NotificationCenter.default.post(name: .shelflineCardEditingDidEnd, object: itemID.uuidString)
         needsDisplay = true
