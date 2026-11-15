@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var recentFilesController: RecentFilesController?
     private var libraryController: LibraryController?
     private var calendarController: CalendarController?
+    private var todayController: TodayController?
     private var classificationManagerController: ClassificationManagerController?
     private var pauseItem: NSMenuItem?
     private var watchedFoldersMenu: NSMenu?
@@ -94,6 +95,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let showsTrash = CommandLine.arguments.contains("--exercise-trash")
             let showsLibrary = CommandLine.arguments.contains("--exercise-library") || showsTrash
             let showsCalendar = CommandLine.arguments.contains("--exercise-calendar")
+            let showsToday = CommandLine.arguments.contains("--exercise-today")
+            if showsToday {
+                store.setReminder(id: note.id, date: Date())
+            }
             if showsTrash { store.remove(id: note.id) }
             if showsLibrary {
                 if !showsTrash, let infoItem = store.items.first(where: { $0.path == info.path }) {
@@ -107,9 +112,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
             if showsCalendar { showCalendar() }
+            if showsToday { showToday() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 if showsCommandPalette {
                     self.commandPaletteController?.savePreview(to: URL(fileURLWithPath: path))
+                } else if showsToday {
+                    self.todayController?.savePreview(to: URL(fileURLWithPath: path))
                 } else if showsCalendar {
                     self.calendarController?.savePreview(to: URL(fileURLWithPath: path))
                 } else if showsLibrary {
@@ -155,6 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(makeMenuItem("显示 / 隐藏晾衣绳", action: #selector(toggleLine), key: "t"))
         menu.addItem(makeMenuItem("最近文件…", action: #selector(showRecentFiles), key: "r"))
         menu.addItem(makeMenuItem("内容库…", action: #selector(showLibrary), key: "l"))
+        menu.addItem(makeMenuItem("今日视图…", action: #selector(showToday), key: "y"))
         menu.addItem(makeMenuItem("日历历史…", action: #selector(showCalendar), key: "d"))
         menu.addItem(makeMenuItem("分类管理…", action: #selector(showClassificationManager)))
         menu.addItem(makeMenuItem("导出 TXT…", action: #selector(exportTXT)))
@@ -311,6 +320,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 symbolName: "books.vertical"
             ) { [weak self] in self?.showLibrary() },
             CommandPaletteCommand(
+                title: "今日视图…",
+                subtitle: "今天到期、提醒与最近完成",
+                symbolName: "sun.max"
+            ) { [weak self] in self?.showToday() },
+            CommandPaletteCommand(
                 title: "日历历史…",
                 subtitle: "按日期回顾挂过的内容",
                 symbolName: "calendar"
@@ -447,6 +461,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             calendarController?.onReveal = { [weak self] id in self?.lineController?.revealItem(id: id) }
         }
         calendarController?.show()
+    }
+
+    @objc private func showToday() {
+        if todayController == nil {
+            todayController = TodayController(store: store)
+            todayController?.onReveal = { [weak self] id in self?.lineController?.revealItem(id: id) }
+        }
+        todayController?.show()
     }
 
     @objc private func showClassificationManager() {

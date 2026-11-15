@@ -9,6 +9,16 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
     private let dropZone: RemoveDropZoneView
     private let newCardButton = NSButton()
     private let searchField = NSSearchField()
+    private let chipDefinitions: [(title: String, kinds: Set<ShelfItemKind>)] = [
+        ("全部", []),
+        ("便签", [.note]),
+        ("待办", [.todo]),
+        ("文件", [.file, .folder, .image]),
+        ("应用", [.application]),
+        ("链接", [.link])
+    ]
+    private var chips: [NSButton] = []
+    private var activeChipIndex = 0
     private var isFiltering = false
     private var observers: [NSObjectProtocol] = []
 
@@ -58,6 +68,8 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         searchField.isHidden = true
         searchField.sendsWholeSearchString = false
         addSubview(searchField)
+
+        configureChips()
 
         container.onAction = { [weak self] action in self?.onAction?(action) }
         container.onRequestPanelHeight = { [weak self] height in
@@ -121,6 +133,7 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         }
         isFiltering = true
         searchField.isHidden = false
+        chips.forEach { $0.isHidden = true }
         window?.makeFirstResponder(searchField)
         searchField.selectText(nil)
     }
@@ -129,9 +142,12 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         guard isFiltering else { return }
         isFiltering = false
         searchField.isHidden = true
+        chips.forEach { $0.isHidden = false }
         if reset {
             searchField.stringValue = ""
             container.filter = CardFilter()
+            activeChipIndex = 0
+            updateChipAppearance()
         }
         container.selectItem(id: nil)
         window?.makeFirstResponder(nil)
@@ -151,7 +167,7 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
     }
 
     func controlTextDidChange(_ obj: Notification) {
-        container.filter = CardFilter(text: searchField.stringValue)
+        container.filter = CardFilter(text: searchField.stringValue, kinds: container.filter.kinds)
         if !searchField.stringValue.isEmpty {
             container.selectNext(forward: true)
         }
@@ -162,7 +178,7 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         case #selector(NSResponder.cancelOperation(_:)):
             if !searchField.stringValue.isEmpty {
                 searchField.stringValue = ""
-                container.filter = CardFilter()
+                container.filter = CardFilter(text: "", kinds: container.filter.kinds)
             } else {
                 endFilter()
             }
@@ -205,6 +221,74 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         clip.setBoundsOrigin(origin)
     }
 
+    // MARK: - Filter chips
+
+    var filterChipTitles: [String] { chipDefinitions.map(\.title) }
+    var activeFilter: CardFilter { container.filter }
+    var isShowingChips: Bool { chips.contains { !$0.isHidden } }
+
+    func selectFilterChip(at index: Int) {
+        guard chips.indices.contains(index) else { return }
+        chipClicked(chips[index])
+    }
+
+    private func configureChips() {
+        for (index, definition) in chipDefinitions.enumerated() {
+            let button = NSButton(title: definition.title, target: self, action: #selector(chipClicked(_:)))
+            button.tag = index
+            button.isBordered = false
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 11
+            button.layer?.borderWidth = 1
+            button.font = DesignTokens.Typography.cardMeta
+            button.toolTip = index == 0 ? "显示全部卡片" : "只看\(definition.title)卡片"
+            chips.append(button)
+            addSubview(button)
+        }
+        updateChipAppearance()
+    }
+
+    @objc private func chipClicked(_ sender: NSButton) {
+        guard chipDefinitions.indices.contains(sender.tag) else { return }
+        activeChipIndex = sender.tag
+        let kinds = chipDefinitions[sender.tag].kinds
+        container.filter = CardFilter(text: searchField.stringValue, kinds: kinds)
+        container.selectItem(id: nil)
+        updateChipAppearance()
+    }
+
+    private func updateChipAppearance() {
+        for (index, button) in chips.enumerated() {
+            let selected = index == activeChipIndex
+            button.layer?.backgroundColor = selected
+                ? NSColor.white.withAlphaComponent(0.26).cgColor
+                : NSColor.white.withAlphaComponent(0.08).cgColor
+            button.layer?.borderColor = selected
+                ? NSColor.white.withAlphaComponent(0.42).cgColor
+                : NSColor.white.withAlphaComponent(0.14).cgColor
+            button.attributedTitle = NSAttributedString(
+                string: chipDefinitions[index].title,
+                attributes: [
+                    .font: DesignTokens.Typography.cardMeta,
+                    .foregroundColor: selected
+                        ? NSColor.white
+                        : NSColor.white.withAlphaComponent(0.62)
+                ]
+            )
+        }
+    }
+
+    private func layoutChips() {
+        let y = bounds.height - 32
+        var x: CGFloat = 16
+        for button in chips {
+            let text = (button.attributedTitle.string as NSString)
+            let width = ceil(text.size(withAttributes: [.font: DesignTokens.Typography.cardMeta]).width) + 22
+            button.frame = NSRect(x: x, y: y, width: width, height: 24)
+            x += width + DesignTokens.Spacing.chipGap + 2
+        }
+    }
+
     override func layout() {
         super.layout()
         scrollView.frame = bounds
@@ -212,6 +296,7 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         dropZone.frame = NSRect(x: bounds.width - 156, y: bounds.height - 178, width: 132, height: 132)
         newCardButton.frame = NSRect(x: bounds.width - 76, y: bounds.height - 152, width: 52, height: 52)
         searchField.frame = NSRect(x: 16, y: bounds.height - 32, width: 280, height: 24)
+        layoutChips()
     }
 
     override func draw(_ dirtyRect: NSRect) {
