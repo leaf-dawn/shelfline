@@ -58,8 +58,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let info = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
             store.addFile(url: info, kind: .file, origin: .manual)
             let todo = store.addTodo(todos: [
-                TodoItem(text: "整理今天的任务"),
-                TodoItem(text: "回复重要邮件", isCompleted: true)
+                TodoItem(text: "整理今天的任务", dueDate: Calendar.current.startOfDay(for: Date())),
+                TodoItem(text: "回复重要邮件", isCompleted: true),
+                TodoItem(text: "准备周会材料", dueDate: Calendar.current.date(byAdding: .day, value: 2, to: Calendar.current.startOfDay(for: Date())))
             ])
             store.updateMetadata(id: note.id, group: "灵感", tags: ["工作", "想法"])
             store.updateMetadata(id: todo.id, group: "个人", tags: ["今日"])

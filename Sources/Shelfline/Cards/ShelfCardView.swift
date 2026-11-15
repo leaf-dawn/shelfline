@@ -21,6 +21,13 @@ final class ShelfCardView: NSView, NSDraggingSource {
     private(set) var todoEditField: NSTextField?
     private(set) var editingTodoIndex: Int?
     private var isCancellingTodoEdit = false
+    private let todoProgressView = TodoProgressView()
+    private let todoProgressLabel = PassiveLabel(labelWithString: "")
+    private var todoDragIndex: Int?
+    private var todoDragOriginIndex: Int?
+    private var todoDragOrder: [TodoItem]?
+
+    var todoProgressFraction: CGFloat { todoProgressView.progress }
 
     var hasOverflowTodoRow: Bool {
         todoRows.contains { row in
@@ -31,7 +38,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
     private var trackingArea: NSTrackingArea?
     private var renderedKind: ShelfItemKind
     private var renderedPath: String?
-    private enum DragMode { case reorder, external }
+    private enum DragMode { case reorder, external, rowReorder }
     private var didDrag = false
     private var dragMode: DragMode?
     private var hasArrived = false
@@ -234,6 +241,14 @@ final class ShelfCardView: NSView, NSDraggingSource {
         paperclipView.layer?.shadowRadius = 2
         paperclipView.layer?.shadowOffset = CGSize(width: 0, height: -1)
         addSubview(paperclipView)
+
+        if item.kind == .todo {
+            todoProgressView.frame = NSRect(x: 12, y: 132, width: 22, height: 22)
+            addSubview(todoProgressView)
+            todoProgressLabel.frame = NSRect(x: 38, y: 137, width: 56, height: 15)
+            todoProgressLabel.font = .systemFont(ofSize: 11, weight: .medium)
+            addSubview(todoProgressLabel)
+        }
 
         updateStackControls()
         applyAppearance(for: item)
@@ -507,12 +522,25 @@ final class ShelfCardView: NSView, NSDraggingSource {
         mouseDownPoint = convert(event.locationInWindow, from: nil)
         didDrag = false
         dragMode = nil
+        todoDragOrder = nil
+        todoDragIndex = editingTodoIndex == nil ? todoIndex(at: mouseDownPoint) : nil
+        todoDragOriginIndex = todoDragIndex
         updateHover(pressed: true)
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard !isEditingNote, !isFilteredOut, dragMode != .external, let item = store.item(id: itemID) else { return }
         let point = convert(event.locationInWindow, from: nil)
+        if todoDragIndex != nil {
+            if !didDrag {
+                guard hypot(point.x - mouseDownPoint.x, point.y - mouseDownPoint.y) > 4 else { return }
+                didDrag = true
+                dragMode = .rowReorder
+                todoDragOrder = item.todos ?? []
+            }
+            updateTodoRowDrag(to: point)
+            return
+        }
         if !didDrag {
             guard hypot(point.x - mouseDownPoint.x, point.y - mouseDownPoint.y) > 4 else { return }
             didDrag = true
@@ -566,6 +594,22 @@ final class ShelfCardView: NSView, NSDraggingSource {
     override func mouseUp(with event: NSEvent) {
         guard !isEditingNote else { return }
         updateHover()
+        if dragMode == .rowReorder {
+            let origin = todoDragOriginIndex
+            let target = todoDragIndex
+            todoDragOrder = nil
+            todoDragOriginIndex = nil
+            todoDragIndex = nil
+            didDrag = false
+            dragMode = nil
+            if let origin, let target, origin != target {
+                moveTodoRow(from: origin, to: target)
+            }
+            return
+        }
+        todoDragIndex = nil
+        todoDragOriginIndex = nil
+        todoDragOrder = nil
         if didDrag, dragMode == .reorder {
             containerView?.finishReorder(id: itemID, merge: event.modifierFlags.contains(.option))
             NotificationCenter.default.post(name: Notification.Name.shelflineCardReorderDidEnd, object: nil)
@@ -642,6 +686,17 @@ final class ShelfCardView: NSView, NSDraggingSource {
         configureTodoRows()
     }
 
+    func moveTodoRow(from: Int, to: Int) {
+        guard var todos = store.item(id: itemID)?.todos,
+              todos.indices.contains(from),
+              todos.indices.contains(to),
+              from != to else { return }
+        let moved = todos.remove(at: from)
+        todos.insert(moved, at: to)
+        store.updateTodos(id: itemID, todos: todos)
+        configureTodoRows()
+    }
+
     func addTodoRow() {
         guard var todos = store.item(id: itemID)?.todos,
               todos.count < ShelfCardView.maxVisibleTodoRows else { return }
@@ -668,6 +723,35 @@ final class ShelfCardView: NSView, NSDraggingSource {
             return true
         }
         return false
+    }
+
+    private func todoIndex(at point: NSPoint) -> Int? {
+        for row in todoRows {
+            if case .todo(let index) = row.role, row.frame.contains(point) {
+                return index
+            }
+        }
+        return nil
+    }
+
+    private func updateTodoRowDrag(to point: NSPoint) {
+        guard let source = todoDragIndex, var order = todoDragOrder else { return }
+        var target = source
+        var bestDistance = CGFloat.greatestFiniteMagnitude
+        for row in todoRows {
+            guard case .todo(let index) = row.role else { continue }
+            let distance = abs(row.frame.midY - point.y)
+            if distance < bestDistance {
+                bestDistance = distance
+                target = index
+            }
+        }
+        guard target != source, order.indices.contains(source) else { return }
+        let moved = order.remove(at: source)
+        order.insert(moved, at: min(target, order.count))
+        todoDragOrder = order
+        todoDragIndex = target
+        configureTodoRows()
     }
 
     func beginTodoEdit(at index: Int) {
@@ -700,7 +784,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
         }
     }
 
-    func commitTodoEdit() {
+    func commitTodoEdit(insertNext: Bool = false) {
         guard let field = todoEditField, let index = editingTodoIndex else { return }
         editingTodoIndex = nil
         todoEditField = nil
@@ -720,16 +804,25 @@ final class ShelfCardView: NSView, NSDraggingSource {
         }
         let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         var todos = store.item(id: itemID)?.todos ?? []
+        var nextIndex: Int?
         if todos.indices.contains(index) {
             if text.isEmpty {
                 todos.remove(at: index)
             } else {
                 todos[index].text = text
+                if insertNext, todos.count < ShelfCardView.maxVisibleTodoRows {
+                    todos.insert(TodoItem(text: ""), at: index + 1)
+                    nextIndex = index + 1
+                }
             }
             store.updateTodos(id: itemID, todos: todos)
         }
         configureTodoRows()
-        NotificationCenter.default.post(name: .shelflineCardEditingDidEnd, object: itemID.uuidString)
+        if let nextIndex {
+            beginTodoEdit(at: nextIndex)
+        } else {
+            NotificationCenter.default.post(name: .shelflineCardEditingDidEnd, object: itemID.uuidString)
+        }
     }
 
     func cancelTodoEdit() {
@@ -745,18 +838,21 @@ final class ShelfCardView: NSView, NSDraggingSource {
         guard renderedKind == .todo, editingTodoIndex == nil else { return }
         todoRows.forEach { $0.removeFromSuperview() }
         todoRows = []
-        let todos = store.item(id: itemID)?.todos ?? []
+        let todos = todoDragOrder ?? store.item(id: itemID)?.todos ?? []
         let tint = AppearanceController.shared.bodyTextColor(for: .todo)
         let rowWidth = bounds.width - 28
         var rowTop = bounds.height - 46
         let overflowCount = max(0, todos.count - ShelfCardView.maxVisibleTodoRows)
         let visibleCount = overflowCount > 0 ? ShelfCardView.maxVisibleTodoRows - 1 : todos.count
 
+        updateTodoProgress(todos: todos, tint: tint)
+
         for index in 0..<visibleCount {
             let row = TodoRowView(role: .todo(index: index), todo: todos[index], width: rowWidth, tint: tint)
             row.frame = NSRect(x: 14, y: rowTop - ShelfCardView.todoRowHeight, width: rowWidth, height: ShelfCardView.todoRowHeight)
             row.onToggle = { [weak self] in self?.toggleTodo(at: index) }
             row.onDelete = { [weak self] in self?.removeTodo(at: index) }
+            row.onSetDue = { [weak self] date in self?.setTodoDue(at: index, date: date) }
             addSubview(row)
             todoRows.append(row)
             rowTop -= ShelfCardView.todoRowHeight
@@ -774,6 +870,24 @@ final class ShelfCardView: NSView, NSDraggingSource {
             addSubview(row)
             todoRows.append(row)
         }
+    }
+
+    private func updateTodoProgress(todos: [TodoItem], tint: NSColor) {
+        let completed = todos.filter(\.isCompleted).count
+        todoProgressView.isHidden = todos.isEmpty
+        todoProgressLabel.isHidden = todos.isEmpty
+        todoProgressView.progress = todos.isEmpty ? 0 : CGFloat(completed) / CGFloat(todos.count)
+        todoProgressView.tint = tint
+        todoProgressLabel.stringValue = "\(completed)/\(todos.count)"
+        todoProgressLabel.textColor = tint.withAlphaComponent(0.55)
+        todoProgressLabel.toolTip = "已完成 \(completed) 项，共 \(todos.count) 项"
+    }
+
+    func setTodoDue(at index: Int, date: Date?) {
+        guard var todos = store.item(id: itemID)?.todos, todos.indices.contains(index) else { return }
+        todos[index].dueDate = date
+        store.updateTodos(id: itemID, todos: todos)
+        configureTodoRows()
     }
 
     func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
@@ -996,6 +1110,10 @@ extension ShelfCardView: NSTextFieldDelegate {
             cancelTodoEdit()
             return true
         }
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            commitTodoEdit(insertNext: true)
+            return true
+        }
         return false
     }
 
@@ -1034,9 +1152,11 @@ private final class TodoRowView: NSView {
     let label = PassiveLabel(labelWithString: "")
     var onToggle: (() -> Void)?
     var onDelete: (() -> Void)?
+    var onSetDue: ((Date?) -> Void)?
 
     private let checkbox = TodoCheckboxButton()
     private let deleteButton = NSButton()
+    private let dueLabel = PassiveLabel(labelWithString: "")
     private var trackingArea: NSTrackingArea?
 
     init(role: Role, todo: TodoItem?, width: CGFloat, tint: NSColor) {
@@ -1055,11 +1175,21 @@ private final class TodoRowView: NSView {
             checkbox.action = #selector(togglePressed)
             addSubview(checkbox)
 
-            label.frame = NSRect(x: 26, y: 3, width: width - 58, height: 20)
+            label.frame = NSRect(x: 26, y: 3, width: width - (todo.dueDate == nil ? 58 : 112), height: 20)
             label.font = .systemFont(ofSize: 13.5)
             label.lineBreakMode = .byTruncatingTail
             label.attributedStringValue = Self.attributedText(todo.text, completed: todo.isCompleted, tint: tint)
             addSubview(label)
+
+            if let dueDate = todo.dueDate {
+                dueLabel.frame = NSRect(x: width - 84, y: 4, width: 52, height: 18)
+                dueLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
+                dueLabel.alignment = .right
+                dueLabel.stringValue = Self.dueText(dueDate)
+                dueLabel.textColor = Self.dueColor(dueDate, tint: tint, completed: todo.isCompleted)
+                dueLabel.toolTip = Self.dueTooltip(dueDate)
+                addSubview(dueLabel)
+            }
 
             deleteButton.frame = NSRect(x: width - 28, y: 5, width: 16, height: 16)
             deleteButton.isBordered = false
@@ -1097,6 +1227,48 @@ private final class TodoRowView: NSView {
         onDelete?()
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard case .todo = role else { return super.menu(for: event) }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let entries: [(String, Selector)] = [
+            ("今天", #selector(setDueToday)),
+            ("明天", #selector(setDueTomorrow)),
+            ("下周一", #selector(setDueNextMonday)),
+            ("清除截止日期", #selector(clearDue))
+        ]
+        for (title, action) in entries {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    private var today: Date {
+        Calendar.current.startOfDay(for: Date())
+    }
+
+    @objc private func setDueToday() {
+        onSetDue?(today)
+    }
+
+    @objc private func setDueTomorrow() {
+        onSetDue?(Calendar.current.date(byAdding: .day, value: 1, to: today) ?? today)
+    }
+
+    @objc private func setDueNextMonday() {
+        let calendar = Calendar.current
+        let weekday = calendar.component(.weekday, from: today)
+        var offset = (2 - weekday + 7) % 7
+        if offset == 0 { offset = 7 }
+        onSetDue?(calendar.date(byAdding: .day, value: offset, to: today) ?? today)
+    }
+
+    @objc private func clearDue() {
+        onSetDue?(nil)
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let trackingArea { removeTrackingArea(trackingArea) }
@@ -1118,6 +1290,38 @@ private final class TodoRowView: NSView {
     override func mouseExited(with event: NSEvent) {
         deleteButton.isHidden = true
         layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    private static let dueMonthDayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M/d"
+        return formatter
+    }()
+
+    private static func dueText(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "今天" }
+        if calendar.isDateInTomorrow(date) { return "明天" }
+        if calendar.isDateInYesterday(date) { return "昨天" }
+        return dueMonthDayFormatter.string(from: date)
+    }
+
+    private static func dueTooltip(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateStyle = .medium
+        return "截止 \(formatter.string(from: date))"
+    }
+
+    private static func dueColor(_ date: Date, tint: NSColor, completed: Bool) -> NSColor {
+        if completed { return tint.withAlphaComponent(0.35) }
+        let calendar = Calendar.current
+        let dueDay = calendar.startOfDay(for: date)
+        let today = calendar.startOfDay(for: Date())
+        if dueDay < today { return .systemRed }
+        if dueDay == today { return .systemOrange }
+        return tint.withAlphaComponent(0.5)
     }
 
     private static func attributedText(_ text: String, completed: Bool, tint: NSColor) -> NSAttributedString {
@@ -1176,6 +1380,38 @@ private final class TodoCheckboxButton: NSButton {
         tint.withAlphaComponent(0.9).setStroke()
         check.stroke()
     }
+}
+
+private final class TodoProgressView: NSView {
+    var progress: CGFloat = 0 {
+        didSet { needsDisplay = true }
+    }
+    var tint: NSColor = .secondaryLabelColor {
+        didSet { needsDisplay = true }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let inset = bounds.insetBy(dx: 2, dy: 2)
+        let track = NSBezierPath(ovalIn: inset)
+        track.lineWidth = 2
+        tint.withAlphaComponent(0.18).setStroke()
+        track.stroke()
+        guard progress > 0 else { return }
+        let arc = NSBezierPath()
+        arc.appendArc(
+            withCenter: NSPoint(x: bounds.midX, y: bounds.midY),
+            radius: inset.width / 2,
+            startAngle: 90,
+            endAngle: 90 - 360 * max(0, min(1, progress)),
+            clockwise: true
+        )
+        arc.lineWidth = 2
+        arc.lineCapStyle = .round
+        tint.withAlphaComponent(0.85).setStroke()
+        arc.stroke()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 private final class PassiveLabel: NSTextField {

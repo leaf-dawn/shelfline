@@ -22,11 +22,13 @@ struct TodoItem: Identifiable, Codable, Equatable {
     let id: UUID
     var text: String
     var isCompleted: Bool
+    var dueDate: Date?
 
-    init(id: UUID = UUID(), text: String, isCompleted: Bool = false) {
+    init(id: UUID = UUID(), text: String, isCompleted: Bool = false, dueDate: Date? = nil) {
         self.id = id
         self.text = text
         self.isCompleted = isCompleted
+        self.dueDate = dueDate
     }
 }
 
