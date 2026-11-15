@@ -46,11 +46,14 @@ final class RemoveDropZoneView: NSView {
         let pasteboard = sender.draggingPasteboard
         var item: ShelfItem?
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL], let url = urls.first {
-            item = store.items.first { $0.path == url.path }
+            item = store.items.first {
+                $0.path == url.path || ($0.kind == .link && $0.path == url.absoluteString)
+            }
         } else if let text = pasteboard.string(forType: .string) {
             item = store.items.first {
                 ($0.kind == .note && $0.text == text)
                     || ($0.kind == .todo && $0.todoText == text)
+                    || ($0.kind == .link && $0.path == text)
                     || $0.kind == .recentFiles
             }
         }

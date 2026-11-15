@@ -173,6 +173,7 @@ final class CalendarController: NSObject, NSTableViewDataSource, NSTableViewDele
         case .application: return "应用"
         case .recentFiles: return "最近文件"
         case .todo: return "待办"
+        case .link: return "链接"
         }
     }
 }

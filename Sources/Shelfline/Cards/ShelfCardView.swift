@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import QuickLookThumbnailing
 
 final class ShelfCardView: NSView, NSDraggingSource {
@@ -24,6 +25,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
     private let todoProgressView = TodoProgressView()
     private let todoProgressLabel = PassiveLabel(labelWithString: "")
     private let applicationStatusLabel = PassiveLabel(labelWithString: "")
+    private let linkURLLabel = PassiveLabel(labelWithString: "")
     private var recentRows: [RecentFileRowView] = []
     private var recentEmptyLabel: PassiveLabel?
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -34,6 +36,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
     var todoProgressFraction: CGFloat { todoProgressView.progress }
     var recentRowTitles: [String] { recentRows.map(\.file.title) }
     var applicationStatusText: String { applicationStatusLabel.stringValue }
+    var linkText: String { linkURLLabel.stringValue }
     var isRecentEmptyStateVisible: Bool { recentEmptyLabel.map { !$0.isHidden } ?? false }
 
     deinit {
@@ -102,6 +105,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
         case .application: color = NSColor(calibratedRed: 0.95, green: 0.93, blue: 0.99, alpha: 1)
         case .recentFiles: color = NSColor(calibratedRed: 0.90, green: 0.96, blue: 0.99, alpha: 1)
         case .todo: color = NSColor(calibratedRed: 0.91, green: 0.98, blue: 0.91, alpha: 1)
+        case .link: color = NSColor(calibratedRed: 0.90, green: 0.93, blue: 1.0, alpha: 1)
         }
         layer?.backgroundColor = color.cgColor
 
@@ -151,6 +155,29 @@ final class ShelfCardView: NSView, NSDraggingSource {
                     excerpt.textColor = NSColor(calibratedRed: 0.25, green: 0.22, blue: 0.15, alpha: 1)
                 }
             }
+        } else if item.kind == .link {
+            imageView.frame = NSRect(x: (bounds.width - 56) / 2, y: 72, width: 56, height: 56)
+            imageView.layer?.cornerRadius = 16
+            linkURLLabel.frame = NSRect(x: 10, y: 10, width: bounds.width - 20, height: 14)
+            linkURLLabel.font = .systemFont(ofSize: 10, weight: .medium)
+            linkURLLabel.alignment = .center
+            linkURLLabel.lineBreakMode = .byTruncatingMiddle
+            linkURLLabel.stringValue = item.path ?? ""
+            linkURLLabel.textColor = AppearanceController.shared.bodyTextColor(for: .link).withAlphaComponent(0.7)
+            addSubview(linkURLLabel)
+            configureImage(for: item)
+        } else if item.kind == .file || item.kind == .image {
+            titleLabel.frame = NSRect(x: 8, y: 30, width: bounds.width - 16, height: 30)
+            imageView.frame = NSRect(x: 12, y: 76, width: bounds.width - 24, height: 62)
+            let metadata = PassiveLabel(labelWithString: excerptText(for: item))
+            metadata.alignment = .center
+            metadata.lineBreakMode = .byTruncatingMiddle
+            metadata.font = .systemFont(ofSize: 10.5, weight: .medium)
+            metadata.textColor = NSColor.secondaryLabelColor
+            metadata.frame = NSRect(x: 10, y: 58, width: bounds.width - 20, height: 14)
+            excerptLabel = metadata
+            addSubview(metadata)
+            configureImage(for: item)
         } else {
             configureImage(for: item)
         }
@@ -281,6 +308,9 @@ final class ShelfCardView: NSView, NSDraggingSource {
         case .note: return "单击即可编辑"
         case .todo: return "点圆圈完成 · 点文字修改 · 悬停 ＋ 新增"
         case .recentFiles: return "单击条目打开 · 右键显示菜单"
+        case .link:
+            if let url = item.url { return "单击在浏览器打开 · \(url.absoluteString)" }
+            return "单击在浏览器打开"
         case .application:
             if let url = item.url,
                let version = Bundle(url: url)?.infoDictionary?["CFBundleShortVersionString"] as? String {
@@ -296,9 +326,39 @@ final class ShelfCardView: NSView, NSDraggingSource {
         case .recentFiles:
             let names = store.sortedRecentFiles.prefix(3).map(\.title)
             return names.isEmpty ? "暂无最近文件" : names.joined(separator: "\n")
+        case .file, .image:
+            return fileSummary(for: item)
         default:
             return item.text ?? ""
         }
+    }
+
+    private static let modifiedFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M月d日 HH:mm"
+        return formatter
+    }()
+
+    private func fileSummary(for item: ShelfItem) -> String {
+        guard let url = item.url else { return item.text ?? "" }
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        var parts: [String] = []
+        if item.kind == .image,
+           let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = properties[kCGImagePropertyPixelWidth] as? Int,
+           let height = properties[kCGImagePropertyPixelHeight] as? Int {
+            parts.append("\(width)×\(height)")
+        }
+        if let size = values?.fileSize {
+            parts.append(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+        }
+        if let date = values?.contentModificationDate {
+            parts.append(Self.modifiedFormatter.string(from: date))
+        }
+        let metadata = parts.joined(separator: " · ")
+        let text = (item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return metadata.isEmpty ? text : metadata
     }
 
     private func notePreview(for item: ShelfItem) -> NSAttributedString {
@@ -379,6 +439,9 @@ final class ShelfCardView: NSView, NSDraggingSource {
         }
         if item.kind == .application {
             updateApplicationStatus()
+        }
+        if item.kind == .link {
+            linkURLLabel.stringValue = item.path ?? ""
         }
         guard renderedPath != item.path || renderedKind != item.kind else { return }
         renderedPath = item.path
@@ -594,6 +657,13 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     private func configureImage(for item: ShelfItem) {
+        if item.kind == .link {
+            imageView.image = NSImage(systemSymbolName: "link", accessibilityDescription: "链接")?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 26, weight: .semibold))
+            imageView.contentTintColor = AppearanceController.shared.bodyTextColor(for: .link).withAlphaComponent(0.8)
+            imageView.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.55).cgColor
+            return
+        }
         guard let url = item.url else { return }
         if item.kind == .image, let image = NSImage(contentsOf: url) {
             imageView.image = image
@@ -731,7 +801,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
                 return
             }
         }
-        if event.modifierFlags.contains(.option), item.url != nil {
+        if event.modifierFlags.contains(.option), item.kind != .link, item.url != nil {
             actions.preview()
             return
         }
@@ -753,6 +823,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
         case .todo: return "plus"
         case .recentFiles: return "list.bullet"
         case .application: return "arrow.up.forward.app"
+        case .link: return "safari"
         default: return "eye"
         }
     }
@@ -1020,7 +1091,9 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     override func pressureChange(with event: NSEvent) {
-        guard !isEditingNote, event.stage == 2, !didDrag, let url = store.item(id: itemID)?.url else { return }
+        guard !isEditingNote, event.stage == 2, !didDrag,
+              let item = store.item(id: itemID), item.kind != .link,
+              let url = item.url else { return }
         QuickLookPreview.shared.show(url)
     }
 

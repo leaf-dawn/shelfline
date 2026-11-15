@@ -80,6 +80,7 @@ final class AppearanceController {
             case .folder: return NSColor(calibratedRed: 0.18, green: 0.23, blue: 0.29, alpha: 1)
             case .application: return NSColor(calibratedRed: 0.25, green: 0.20, blue: 0.31, alpha: 1)
             case .todo: return NSColor(calibratedRed: 0.16, green: 0.29, blue: 0.20, alpha: 1)
+            case .link: return NSColor(calibratedRed: 0.19, green: 0.22, blue: 0.33, alpha: 1)
             case .file: return NSColor(calibratedWhite: 0.20, alpha: 1)
             }
         }
@@ -97,17 +98,22 @@ final class AppearanceController {
         case .application: return NSColor(calibratedRed: 0.95, green: 0.93, blue: 0.99, alpha: 1)
         case .recentFiles: return NSColor(calibratedRed: 0.90, green: 0.96, blue: 0.99, alpha: 1)
         case .todo: return NSColor(calibratedRed: 0.91, green: 0.98, blue: 0.91, alpha: 1)
+        case .link: return NSColor(calibratedRed: 0.90, green: 0.93, blue: 1.0, alpha: 1)
         }
     }
 
     func bodyTextColor(for kind: ShelfItemKind) -> NSColor {
         if isDark {
-            return kind == .note
-                ? NSColor(calibratedRed: 0.93, green: 0.88, blue: 0.65, alpha: 1)
-                : NSColor(calibratedRed: 0.80, green: 0.88, blue: 0.82, alpha: 1)
+            switch kind {
+            case .note: return NSColor(calibratedRed: 0.93, green: 0.88, blue: 0.65, alpha: 1)
+            case .link: return NSColor(calibratedRed: 0.80, green: 0.85, blue: 1.0, alpha: 1)
+            default: return NSColor(calibratedRed: 0.80, green: 0.88, blue: 0.82, alpha: 1)
+            }
         }
-        return kind == .todo
-            ? NSColor(calibratedRed: 0.16, green: 0.31, blue: 0.20, alpha: 1)
-            : NSColor(calibratedRed: 0.25, green: 0.22, blue: 0.15, alpha: 1)
+        switch kind {
+        case .todo: return NSColor(calibratedRed: 0.16, green: 0.31, blue: 0.20, alpha: 1)
+        case .link: return NSColor(calibratedRed: 0.21, green: 0.25, blue: 0.43, alpha: 1)
+        default: return NSColor(calibratedRed: 0.25, green: 0.22, blue: 0.15, alpha: 1)
+        }
     }
 }

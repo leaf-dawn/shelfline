@@ -206,6 +206,22 @@ final class ShelfStore {
         return card
     }
 
+    @discardableResult
+    func addLink(url: URL, title: String? = nil) -> ShelfItem {
+        let absolute = url.absoluteString
+        if let existing = items.first(where: { $0.kind == .link && $0.path == absolute }) {
+            return existing
+        }
+        deletedItems.removeAll { $0.kind == .link && $0.path == absolute }
+        var item = ShelfItem.link(url: url, title: title)
+        item.normalizedX = nextAvailablePosition(for: .link)
+        items.append(item)
+        if !orderedIDs.contains(item.id) { orderedIDs.append(item.id) }
+        trim()
+        commit()
+        return item
+    }
+
     func moveItem(id: ShelfItem.ID, toNormalizedX position: Double, notify: Bool = true) {
         guard let item = item(id: id) else { return }
         let position = min(1, max(0, position))
@@ -501,7 +517,7 @@ final class ShelfStore {
     }
 
     private func recordRecent(_ item: ShelfItem) {
-        guard !item.isSessionOnly, item.path != nil, item.kind != .application else { return }
+        guard !item.isSessionOnly, item.path != nil, item.kind != .application, item.kind != .link else { return }
         recentFiles.removeAll { $0.path == item.path }
         recentFiles.insert(item, at: 0)
         if recentFiles.count > 200 {

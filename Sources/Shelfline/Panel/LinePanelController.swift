@@ -304,7 +304,9 @@ final class LinePanelController: NSObject {
             if let item = stripView.selectedCard, item.kind == .todo {
                 toggleFirstTodo(of: item)
             } else if let id = stripView.selectedCard?.id ?? hoveredItemID,
-                      let url = store.item(id: id)?.url {
+                      let item = store.item(id: id),
+                      item.kind != .link,
+                      let url = item.url {
                 QuickLookPreview.shared.show(url)
             } else {
                 return event

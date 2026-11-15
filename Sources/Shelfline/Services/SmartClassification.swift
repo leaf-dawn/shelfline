@@ -9,6 +9,9 @@ enum SmartClassification {
             return ("计划", ["待办"])
         case .recentFiles:
             return ("文件", ["最近"])
+        case .link:
+            let host = item.host ?? "链接"
+            return ("参考", [host])
         case .image:
             return ("素材", ["图片"])
         case .folder:

@@ -344,6 +344,7 @@ final class CardContainerView: NSView {
         for (title, action) in [
             ("新建便签", #selector(newNote)),
             ("新建待办事项", #selector(newTodo)),
+            ("添加链接…", #selector(addLink)),
             ("添加应用…", #selector(addApplication)),
             ("添加最近文件卡片", #selector(addRecentFilesCard)),
             ("搜索与归档…", #selector(openLibrary)),
@@ -362,6 +363,10 @@ final class CardContainerView: NSView {
 
     @objc private func newTodo() {
         onAction?(.newTodo)
+    }
+
+    @objc private func addLink() {
+        onAction?(.addLink)
     }
 
     @objc private func addApplication() {
@@ -404,9 +409,24 @@ final class CardContainerView: NSView {
         isReceivingDrag = false
         needsDisplay = true
         guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] else {
+            if let text = sender.draggingPasteboard.string(forType: .string),
+               let webURL = QuickCaptureController.webURL(from: text) {
+                store.addLink(url: webURL)
+                return true
+            }
             return false
         }
+        if urls.isEmpty,
+           let text = sender.draggingPasteboard.string(forType: .string),
+           let webURL = QuickCaptureController.webURL(from: text) {
+            store.addLink(url: webURL)
+            return true
+        }
         for url in urls {
+            if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                store.addLink(url: url)
+                continue
+            }
             let values = try? url.resourceValues(forKeys: [.isDirectoryKey])
             let isDirectory = values?.isDirectory == true
             let isApplication = url.pathExtension.lowercased() == "app"

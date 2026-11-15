@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 store.mergeItem(id: note.id, onto: base.id)
             }
             store.addRecentFilesCard()
+            store.addLink(url: URL(string: "https://www.apple.com/macos/")!, title: "macOS 新特性")
             store.addFile(url: Bundle.main.bundleURL, kind: .application, origin: .manual)
             if CommandLine.arguments.contains("--exercise-reorder") {
                 store.moveItem(id: note.id, toNormalizedX: 0.2)
@@ -147,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(makeMenuItem("快速捕获…", action: #selector(showQuickCapture)))
         menu.addItem(makeMenuItem("新建便签", action: #selector(newNote), key: "n"))
         menu.addItem(makeMenuItem("新建待办事项", action: #selector(newTodo)))
+        menu.addItem(makeMenuItem("添加链接…", action: #selector(addLink)))
         menu.addItem(makeMenuItem("添加应用…", action: #selector(addApplications)))
         menu.addItem(makeMenuItem("添加最近文件卡片", action: #selector(addRecentFilesCard)))
         menu.addItem(makeMenuItem("粘贴为便签", action: #selector(pasteNote), key: "v"))
@@ -232,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch action {
         case .newNote: newNote()
         case .newTodo: newTodo()
+        case .addLink: addLink()
         case .addApplication: addApplications()
         case .addRecentFilesCard: addRecentFilesCard()
         case .openRecentFiles: showRecentFiles()
@@ -272,6 +275,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 subtitle: "添加一张待办卡片",
                 symbolName: "checklist"
             ) { [weak self] in self?.newTodo() },
+            CommandPaletteCommand(
+                title: "添加链接…",
+                subtitle: "粘贴网址，挂成链接卡",
+                symbolName: "link"
+            ) { [weak self] in self?.addLink() },
             CommandPaletteCommand(
                 title: "添加应用…",
                 subtitle: "把常用应用挂到绳子上",
@@ -379,6 +387,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.async { [weak self] in
             self?.lineController?.beginAddingTodo(itemID: item.id)
         }
+    }
+
+    @objc private func addLink() {
+        quickCaptureController.show(kind: .link)
     }
 
     @objc private func addApplications() {

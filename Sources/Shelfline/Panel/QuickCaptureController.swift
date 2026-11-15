@@ -5,12 +5,14 @@ final class QuickCaptureController: NSObject, NSTextFieldDelegate {
         case note
         case todo
         case file
+        case link
 
         var title: String {
             switch self {
             case .note: return "便签"
             case .todo: return "待办"
             case .file: return "文件"
+            case .link: return "链接"
             }
         }
 
@@ -19,6 +21,7 @@ final class QuickCaptureController: NSObject, NSTextFieldDelegate {
             case .note: return "note.text"
             case .todo: return "checklist"
             case .file: return "doc"
+            case .link: return "link"
             }
         }
 
@@ -27,6 +30,7 @@ final class QuickCaptureController: NSObject, NSTextFieldDelegate {
             case .note: return "记点什么，回车挂到绳子上…"
             case .todo: return "要做的事，回车加入待办…"
             case .file: return "输入文件路径或拖入文件…"
+            case .link: return "粘贴网页链接，回车挂到绳子上…"
             }
         }
     }
@@ -60,6 +64,8 @@ final class QuickCaptureController: NSObject, NSTextFieldDelegate {
 
     func show(on screen: NSScreen? = nil) {
         guard let target = screen ?? NSScreen.main else { return }
+        kindControl.selectedSegment = kind.rawValue
+        field.placeholderString = kind.placeholder
         let visible = target.visibleFrame
         panel.setFrameOrigin(NSPoint(
             x: visible.midX - Self.panelSize.width / 2,
@@ -81,6 +87,11 @@ final class QuickCaptureController: NSObject, NSTextFieldDelegate {
         isVisible ? hide() : show()
     }
 
+    func show(kind: CaptureKind, on screen: NSScreen? = nil) {
+        self.kind = kind
+        show(on: screen)
+    }
+
     // MARK: - Capture
 
     @discardableResult
@@ -89,6 +100,9 @@ final class QuickCaptureController: NSObject, NSTextFieldDelegate {
         guard !trimmed.isEmpty else { return nil }
         switch kind {
         case .note:
+            if let url = Self.webURL(from: trimmed) {
+                return store.addLink(url: url)
+            }
             return store.addNote(text: trimmed)
         case .todo:
             if let existing = store.sortedItems.last(where: { $0.kind == .todo }),
@@ -102,7 +116,25 @@ final class QuickCaptureController: NSObject, NSTextFieldDelegate {
             guard let url = Self.resolvedLocalURL(from: trimmed) else { return nil }
             store.addFile(url: url, kind: Self.kind(for: url), origin: .manual)
             return store.items.first { $0.path == url.path }
+        case .link:
+            guard let url = Self.webURL(from: trimmed) else { return nil }
+            return store.addLink(url: url)
         }
+    }
+
+    static func webURL(from text: String) -> URL? {
+        var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, !value.contains("\n") else { return nil }
+        if !value.contains("://") {
+            guard value.lowercased().hasPrefix("www.") else { return nil }
+            value = "https://\(value)"
+        }
+        guard let url = URL(string: value),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host,
+              host.contains(".") else { return nil }
+        return url
     }
 
     static func resolvedLocalURL(from text: String) -> URL? {
@@ -171,9 +203,9 @@ final class QuickCaptureController: NSObject, NSTextFieldDelegate {
         kindControl.segmentCount = CaptureKind.allCases.count
         for item in CaptureKind.allCases {
             kindControl.setLabel(item.title, forSegment: item.rawValue)
-            kindControl.setWidth(78, forSegment: item.rawValue)
+            kindControl.setWidth(66, forSegment: item.rawValue)
         }
-        kindControl.frame = NSRect(x: 16, y: 20, width: 240, height: 26)
+        kindControl.frame = NSRect(x: 16, y: 20, width: 270, height: 26)
         kindControl.segmentStyle = .rounded
         kindControl.selectedSegment = CaptureKind.note.rawValue
         kindControl.target = self
@@ -210,6 +242,11 @@ final class QuickCaptureController: NSObject, NSTextFieldDelegate {
             NSSound.beep()
             return
         }
+        if kind == .link, Self.webURL(from: text) == nil {
+            showStatus("这不像一个网址，试试粘贴完整链接 https://…", isError: true)
+            NSSound.beep()
+            return
+        }
         guard let item = capture(text: text, kind: kind) else {
             showStatus("没有添加成功，再试一次", isError: true)
             return
@@ -225,6 +262,7 @@ final class QuickCaptureController: NSObject, NSTextFieldDelegate {
         case .todo: return "已加入待办 · 继续输入"
         case .folder: return "已挂上文件夹 · 继续输入"
         case .application: return "已挂上应用 · 继续输入"
+        case .link: return "已挂上链接 · 继续输入"
         default: return "已挂上文件 · 继续输入"
         }
     }

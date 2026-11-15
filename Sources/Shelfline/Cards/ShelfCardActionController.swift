@@ -28,6 +28,9 @@ final class ShelfCardActionController: NSObject {
         case .recentFiles:
             addMenuItem(menu, title: "查看最近文件", action: #selector(openRecentFiles))
             addMenuItem(menu, title: "复制最近文件列表", action: #selector(copyContent))
+        case .link:
+            addMenuItem(menu, title: "在浏览器打开", action: #selector(open))
+            addMenuItem(menu, title: "复制链接", action: #selector(copyContent))
         case .application:
             addMenuItem(menu, title: "打开应用", action: #selector(open))
             addMenuItem(menu, title: "在 Finder 中显示", action: #selector(showInFinder))
@@ -60,7 +63,7 @@ final class ShelfCardActionController: NSObject {
     }
 
     @objc func preview() {
-        guard let url = store.item(id: itemID)?.url else { return }
+        guard let item = store.item(id: itemID), item.kind != .link, let url = item.url else { return }
         QuickLookPreview.shared.show(url)
     }
 
@@ -82,7 +85,9 @@ final class ShelfCardActionController: NSObject {
         guard let item = store.item(id: itemID) else { return }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        if let url = item.url {
+        if item.kind == .link, let link = item.url?.absoluteString {
+            pasteboard.setString(link, forType: .string)
+        } else if let url = item.url {
             pasteboard.writeObjects([url as NSURL])
         } else {
             pasteboard.setString(contentText(for: item), forType: .string)

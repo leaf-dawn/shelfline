@@ -8,6 +8,7 @@ enum ShelfItemKind: String, Codable {
     case application
     case recentFiles
     case todo
+    case link
 }
 
 enum ShelfItemOrigin: String, Codable {
@@ -55,7 +56,15 @@ struct ShelfItem: Identifiable, Codable, Equatable {
     var tagList: [String] { tags ?? [] }
 
     var url: URL? {
-        path.map { URL(fileURLWithPath: $0) }
+        guard let path else { return nil }
+        if kind == .link { return URL(string: path) }
+        return URL(fileURLWithPath: path)
+    }
+
+    var host: String? {
+        guard kind == .link,
+              let host = URL(string: path ?? "")?.host else { return nil }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
     var todoText: String {
@@ -120,6 +129,23 @@ struct ShelfItem: Identifiable, Codable, Equatable {
             isPinned: false,
             isSessionOnly: false,
             todos: todos
+        )
+    }
+
+    static func link(url: URL, title: String? = nil) -> ShelfItem {
+        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let fallback = url.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
+            ?? url.absoluteString
+        return ShelfItem(
+            id: UUID(),
+            kind: .link,
+            origin: .manual,
+            title: trimmedTitle.isEmpty ? fallback : trimmedTitle,
+            path: url.absoluteString,
+            text: nil,
+            createdAt: Date(),
+            isPinned: false,
+            isSessionOnly: false
         )
     }
 }
