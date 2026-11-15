@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var quickCaptureController = QuickCaptureController(store: store)
     private var hotkeySettingsController: HotkeySettingsController?
     private var lineController: LinePanelController?
+    private var commandPaletteController: CommandPaletteController?
 
     private var recentFilesController: RecentFilesController?
     private var libraryController: LibraryController?
@@ -27,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let line = LinePanelController(store: store)
         lineController = line
         line.onAction = { [weak self] action in self?.handleCardAction(action) }
+        line.onCommandPalette = { [weak self] in self?.showCommandPalette() }
         quickCaptureController.onCreated = { [weak self] item in
             self?.lineController?.revealItem(id: item.id)
         }
@@ -77,6 +79,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     line.beginFilter()
                 }
             }
+            let showsCommandPalette = CommandLine.arguments.contains("--exercise-command-palette")
+            if showsCommandPalette {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    self?.presentCommandPalette(query: "便签")
+                }
+            }
             let path = String(argument.dropFirst("--render-preview=".count))
             let showsTrash = CommandLine.arguments.contains("--exercise-trash")
             let showsLibrary = CommandLine.arguments.contains("--exercise-library") || showsTrash
@@ -95,7 +103,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             if showsCalendar { showCalendar() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                if showsCalendar {
+                if showsCommandPalette {
+                    self.commandPaletteController?.savePreview(to: URL(fileURLWithPath: path))
+                } else if showsCalendar {
                     self.calendarController?.savePreview(to: URL(fileURLWithPath: path))
                 } else if showsLibrary {
                     self.libraryController?.savePreview(to: URL(fileURLWithPath: path))
@@ -129,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         status.button?.toolTip = "Shelfline"
 
         let menu = NSMenu()
+        menu.addItem(makeMenuItem("命令面板…", action: #selector(showCommandPalette), key: "k"))
         menu.addItem(makeMenuItem("快速捕获…", action: #selector(showQuickCapture)))
         menu.addItem(makeMenuItem("新建便签", action: #selector(newNote), key: "n"))
         menu.addItem(makeMenuItem("新建待办事项", action: #selector(newTodo)))
@@ -227,6 +238,127 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func showQuickCapture() {
         quickCaptureController.show()
+    }
+
+    @objc private func showCommandPalette() {
+        presentCommandPalette()
+    }
+
+    private func presentCommandPalette(query: String = "") {
+        if commandPaletteController == nil {
+            commandPaletteController = CommandPaletteController(commands: makeCommands())
+        }
+        commandPaletteController?.show(query: query)
+    }
+
+    private func makeCommands() -> [CommandPaletteCommand] {
+        var commands: [CommandPaletteCommand] = [
+            CommandPaletteCommand(
+                title: "快速捕获",
+                subtitle: "记一条便签、待办或文件路径",
+                symbolName: "bolt"
+            ) { [weak self] in self?.showQuickCapture() },
+            CommandPaletteCommand(
+                title: "新建便签",
+                subtitle: "在晾衣绳上挂一张空白便签",
+                symbolName: "note.text"
+            ) { [weak self] in self?.newNote() },
+            CommandPaletteCommand(
+                title: "新建待办事项",
+                subtitle: "添加一张待办卡片",
+                symbolName: "checklist"
+            ) { [weak self] in self?.newTodo() },
+            CommandPaletteCommand(
+                title: "添加应用…",
+                subtitle: "把常用应用挂到绳子上",
+                symbolName: "square.grid.2x2"
+            ) { [weak self] in self?.addApplications() },
+            CommandPaletteCommand(
+                title: "添加最近文件卡片",
+                subtitle: "自动汇总最近打开的文件",
+                symbolName: "clock.arrow.circlepath"
+            ) { [weak self] in self?.addRecentFilesCard() },
+            CommandPaletteCommand(
+                title: "粘贴为便签",
+                subtitle: "把剪贴板内容挂到绳子上",
+                symbolName: "doc.on.clipboard"
+            ) { [weak self] in self?.pasteNote() },
+            CommandPaletteCommand(
+                title: "显示 / 隐藏晾衣绳",
+                subtitle: "切换顶部卡片栏",
+                symbolName: "link"
+            ) { [weak self] in self?.toggleLine() },
+            CommandPaletteCommand(
+                title: "最近文件…",
+                subtitle: "查看并恢复最近打开的文件",
+                symbolName: "clock"
+            ) { [weak self] in self?.showRecentFiles() },
+            CommandPaletteCommand(
+                title: "内容库…",
+                subtitle: "浏览全部卡片、归档与回收站",
+                symbolName: "books.vertical"
+            ) { [weak self] in self?.showLibrary() },
+            CommandPaletteCommand(
+                title: "日历历史…",
+                subtitle: "按日期回顾挂过的内容",
+                symbolName: "calendar"
+            ) { [weak self] in self?.showCalendar() },
+            CommandPaletteCommand(
+                title: "分类管理…",
+                subtitle: "整理分组与标签",
+                symbolName: "tag"
+            ) { [weak self] in self?.showClassificationManager() },
+            CommandPaletteCommand(
+                title: "智能整理",
+                subtitle: "自动补全分组和标签",
+                symbolName: "wand.and.stars"
+            ) { [weak self] in self?.organizeIntelligently() },
+            CommandPaletteCommand(
+                title: "导出 TXT…",
+                subtitle: "导出全部卡片为纯文本",
+                symbolName: "doc.plaintext"
+            ) { [weak self] in self?.exportTXT() },
+            CommandPaletteCommand(
+                title: "导出 DOCX…",
+                subtitle: "导出为 Word 文档",
+                symbolName: "doc.richtext"
+            ) { [weak self] in self?.exportDOCX() },
+            CommandPaletteCommand(
+                title: "导出备份…",
+                subtitle: "保存完整 JSON 备份",
+                symbolName: "arrow.down.doc"
+            ) { [weak self] in self?.exportBackup() },
+            CommandPaletteCommand(
+                title: "导入备份…",
+                subtitle: "从 JSON 备份恢复内容",
+                symbolName: "arrow.up.doc"
+            ) { [weak self] in self?.importBackup() },
+            CommandPaletteCommand(
+                title: "快捷键设置…",
+                subtitle: "自定义全局快捷键",
+                symbolName: "keyboard"
+            ) { [weak self] in self?.showHotkeySettings() },
+            CommandPaletteCommand(
+                title: "暂停 / 恢复顶部自动展开",
+                subtitle: "临时阻止晾衣绳自动弹出",
+                symbolName: "pause.circle"
+            ) { [weak self] in self?.togglePause() },
+            CommandPaletteCommand(
+                title: "清空未固定卡片",
+                subtitle: "移除所有没有固定的卡片",
+                symbolName: "trash"
+            ) { [weak self] in self?.clearUnpinned() }
+        ]
+        for theme in ShelfTheme.allCases {
+            commands.append(CommandPaletteCommand(
+                title: "外观：\(theme.displayName)",
+                subtitle: "切换整体配色主题",
+                symbolName: "paintpalette"
+            ) {
+                AppearanceController.shared.setTheme(theme)
+            })
+        }
+        return commands
     }
 
     @objc private func newNote() {

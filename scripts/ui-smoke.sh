@@ -21,5 +21,6 @@ run_preview "dark-cards" --preview-theme=dark
 run_preview "stack" --exercise-stack
 run_preview "note-edit" --exercise-note-edit
 run_preview "filter" --exercise-filter
+run_preview "command-palette" --exercise-command-palette
 run_preview "calendar" --exercise-calendar
 printf '%s\n' "$OUTPUT"

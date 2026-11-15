@@ -2,6 +2,7 @@ import AppKit
 
 final class LinePanelController: NSObject {
     var onAction: ((CardMenuAction) -> Void)?
+    var onCommandPalette: (() -> Void)?
     var isAutomaticRevealPaused = false
     var keepsVisible = false
 
@@ -230,6 +231,10 @@ final class LinePanelController: NSObject {
         if event.modifierFlags.contains(.command), event.keyCode == 3 {
             stripView.toggleFilter()
             panel.makeKey()
+            return nil
+        }
+        if event.modifierFlags.contains(.command), event.keyCode == 40 {
+            onCommandPalette?()
             return nil
         }
         guard !isTypingInTextField else { return event }
