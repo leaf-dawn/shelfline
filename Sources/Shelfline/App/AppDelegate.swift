@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var watchingController = FolderWatchingController(store: store)
     private lazy var reminderController = ReminderController(store: store)
     private lazy var hotkeyController = HotkeyController()
+    private lazy var quickCaptureController = QuickCaptureController(store: store)
     private var hotkeySettingsController: HotkeySettingsController?
     private var lineController: LinePanelController?
 
@@ -26,6 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let line = LinePanelController(store: store)
         lineController = line
         line.onAction = { [weak self] action in self?.handleCardAction(action) }
+        quickCaptureController.onCreated = { [weak self] item in
+            self?.lineController?.revealItem(id: item.id)
+        }
         reminderController.onReveal = { [weak self] id in self?.lineController?.revealItem(id: id) }
         if !CommandLine.arguments.contains(where: { $0.hasPrefix("--render-preview=") }) {
             reminderController.start()
@@ -38,6 +42,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CommandLine.arguments.contains("--show-line") {
             line.keepsVisible = true
             line.show()
+        }
+        if CommandLine.arguments.contains("--show-capture") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.quickCaptureController.show()
+            }
         }
         if let argument = CommandLine.arguments.first(where: { $0.hasPrefix("--render-preview=") }) {
             let note = store.addNote(text: "把灵感挂在屏幕顶部\n单击编辑，拖出文字")
@@ -61,6 +70,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if CommandLine.arguments.contains("--exercise-note-edit") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                     line.beginEditing(itemID: note.id)
+                }
+            }
+            if CommandLine.arguments.contains("--exercise-filter") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    line.beginFilter()
                 }
             }
             let path = String(argument.dropFirst("--render-preview=".count))
@@ -115,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         status.button?.toolTip = "Shelfline"
 
         let menu = NSMenu()
+        menu.addItem(makeMenuItem("快速捕获…", action: #selector(showQuickCapture)))
         menu.addItem(makeMenuItem("新建便签", action: #selector(newNote), key: "n"))
         menu.addItem(makeMenuItem("新建待办事项", action: #selector(newTodo)))
         menu.addItem(makeMenuItem("添加应用…", action: #selector(addApplications)))
@@ -190,6 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func handleHotkeyAction(_ action: HotkeyAction) {
         switch action {
+        case .quickCapture: showQuickCapture()
         case .toggleLine: toggleLine()
         case .newNote: newNote()
         case .pasteNote: pasteNote()
@@ -207,6 +223,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .openLibrary: showLibrary()
         case .openCalendar: showCalendar()
         }
+    }
+
+    @objc private func showQuickCapture() {
+        quickCaptureController.show()
     }
 
     @objc private func newNote() {

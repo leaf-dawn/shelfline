@@ -13,6 +13,19 @@ final class CardContainerView: NSView {
     private var hintLabel: NSTextField?
     private var hasLoadedCards = false
 
+    var filter = CardFilter() {
+        didSet {
+            guard filter != oldValue else { return }
+            applyFilter()
+        }
+    }
+
+    private(set) var selectedID: ShelfItem.ID?
+
+    var selectedItem: ShelfItem? {
+        selectedID.flatMap { store.item(id: $0) }
+    }
+
     init(store: ShelfStore) {
         self.store = store
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: CardMetrics.panelHeight))
@@ -216,6 +229,46 @@ final class CardContainerView: NSView {
         cardView(for: itemID)?.addTodoRow()
     }
 
+    // MARK: - Filter & keyboard selection
+
+    private var matchedIDs: Set<ShelfItem.ID> {
+        Set(store.visibleItems.filter { filter.matches($0) }.map(\.id))
+    }
+
+    func applyFilter() {
+        let matched = matchedIDs
+        for case let card as ShelfCardView in subviews {
+            card.setFilteredOut(filter.isActive && !matched.contains(card.shelfItemID))
+        }
+        if let selectedID, !matched.contains(selectedID) {
+            selectItem(id: nil)
+        }
+        needsDisplay = true
+    }
+
+    func selectItem(id: ShelfItem.ID?) {
+        selectedID = id
+        for case let card as ShelfCardView in subviews {
+            card.setKeyboardSelected(card.shelfItemID == id)
+        }
+        if let id { revealItem(id: id) }
+    }
+
+    @discardableResult
+    func selectNext(forward: Bool) -> Bool {
+        let ordered = store.visibleItems
+            .filter { filter.matches($0) }
+            .sorted { (cardView(for: $0.id)?.frame.midX ?? 0) < (cardView(for: $1.id)?.frame.midX ?? 0) }
+        guard !ordered.isEmpty else { return false }
+        guard let current = selectedID.flatMap({ id in ordered.firstIndex { $0.id == id } }) else {
+            selectItem(id: (forward ? ordered.first : ordered.last)?.id)
+            return true
+        }
+        let next = (current + (forward ? 1 : -1) + ordered.count) % ordered.count
+        selectItem(id: ordered[next].id)
+        return true
+    }
+
     func reloadCards() {
         let items = store.visibleItems
         let itemIDs = Set(items.map(\.id))
@@ -228,6 +281,9 @@ final class CardContainerView: NSView {
         }
         if let activeID = reorderID, !itemIDs.contains(activeID) {
             reorderID = nil
+        }
+        if let selectedID, !itemIDs.contains(selectedID) {
+            self.selectedID = nil
         }
 
         hintLabel?.removeFromSuperview()
@@ -263,6 +319,8 @@ final class CardContainerView: NSView {
 
         needsDisplay = true
         hasLoadedCards = true
+        applyFilter()
+        if let selectedID { selectItem(id: selectedID) }
         if let addedItem { revealItem(id: addedItem.id) }
     }
 

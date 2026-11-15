@@ -199,6 +199,10 @@ final class LinePanelController: NSObject {
         stripView.beginAddingTodo(itemID: itemID)
     }
 
+    func beginFilter() {
+        stripView.beginFilter()
+    }
+
     func revealItem(id: ShelfItem.ID) {
         store.revealStackItem(id: id)
         show()
@@ -216,23 +220,70 @@ final class LinePanelController: NSObject {
         try? data.write(to: url)
     }
 
+    private var isTypingInTextField: Bool {
+        guard let responder = panel.firstResponder else { return false }
+        return responder is NSTextView || responder is NSTextField
+    }
+
     private func handleKey(_ event: NSEvent) -> NSEvent? {
         guard isVisible, panel.isKeyWindow, !isEditingCard else { return event }
+        if event.modifierFlags.contains(.command), event.keyCode == 3 {
+            stripView.toggleFilter()
+            panel.makeKey()
+            return nil
+        }
+        guard !isTypingInTextField else { return event }
         switch event.keyCode {
+        case 123, 124:
+            guard stripView.selectNextCard(forward: event.keyCode == 124) else { return event }
+            panel.makeKey()
+        case 36:
+            guard let item = stripView.selectedCard else { return event }
+            activate(item)
         case 49:
-            guard let id = hoveredItemID, let url = store.item(id: id)?.url else { return event }
-            QuickLookPreview.shared.show(url)
+            if let item = stripView.selectedCard, item.kind == .todo {
+                toggleFirstTodo(of: item)
+            } else if let id = stripView.selectedCard?.id ?? hoveredItemID,
+                      let url = store.item(id: id)?.url {
+                QuickLookPreview.shared.show(url)
+            } else {
+                return event
+            }
         case 51:
-            guard let id = hoveredItemID else { return event }
+            guard let id = stripView.selectedCard?.id ?? hoveredItemID else { return event }
             store.remove(id: id)
         case 6 where event.modifierFlags.contains(.command):
             store.undoLastRemoval()
         case 53:
-            hide()
+            if stripView.isFilteringCards {
+                stripView.endFilter()
+            } else {
+                hide()
+            }
         default:
             return event
         }
         return nil
+    }
+
+    private func activate(_ item: ShelfItem) {
+        switch item.kind {
+        case .note:
+            beginEditing(itemID: item.id)
+        case .todo:
+            beginAddingTodo(itemID: item.id)
+        case .recentFiles:
+            onAction?(.openRecentFiles)
+        default:
+            if let url = item.url { NSWorkspace.shared.open(url) }
+        }
+    }
+
+    private func toggleFirstTodo(of item: ShelfItem) {
+        guard var todos = item.todos, !todos.isEmpty else { return }
+        let index = todos.firstIndex { !$0.isCompleted } ?? todos.count - 1
+        todos[index].isCompleted.toggle()
+        store.updateTodos(id: item.id, todos: todos)
     }
 
     private func checkMousePosition() {

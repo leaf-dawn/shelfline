@@ -238,6 +238,51 @@ final class CardContainerViewTests: XCTestCase {
         container.cancelReorder()
     }
 
+    func testFilterDimsNonMatchingCardsWithoutRemovingThem() {
+        let (store, container, _) = makeContainer()
+        let alpha = store.addNote(text: "阿尔法计划")
+        let beta = store.addNote(text: "贝塔计划")
+        container.reloadCards()
+
+        container.filter = CardFilter(text: "阿尔法")
+
+        XCTAssertEqual(container.subviews.compactMap { $0 as? ShelfCardView }.count, 2, "筛选不应移除卡片")
+        XCTAssertEqual(cardView(for: alpha.id, in: container).alphaValue, 1, accuracy: 0.001)
+        XCTAssertEqual(cardView(for: beta.id, in: container).alphaValue, 0.26, accuracy: 0.001)
+
+        container.filter = CardFilter()
+        XCTAssertEqual(cardView(for: beta.id, in: container).alphaValue, 1, accuracy: 0.001)
+    }
+
+    func testKeyboardSelectionWalksMatchedCardsOnly() {
+        let (store, container, _) = makeContainer()
+        let first = store.addNote(text: "匹配 一")
+        let second = store.addNote(text: "匹配 二")
+        _ = store.addNote(text: "无关")
+        container.reloadCards()
+        container.filter = CardFilter(text: "匹配")
+
+        XCTAssertTrue(container.selectNext(forward: true))
+        XCTAssertEqual(container.selectedID, first.id)
+        XCTAssertTrue(container.selectNext(forward: true))
+        XCTAssertEqual(container.selectedID, second.id)
+        XCTAssertTrue(container.selectNext(forward: true))
+        XCTAssertEqual(container.selectedID, first.id, "选中应循环回第一张匹配卡片")
+        XCTAssertTrue(container.selectNext(forward: false))
+        XCTAssertEqual(container.selectedID, second.id)
+    }
+
+    func testClearingSelectionRemovesHighlight() {
+        let (store, container, _) = makeContainer()
+        let note = store.addNote(text: "被选中")
+        container.reloadCards()
+        container.selectNext(forward: true)
+        XCTAssertEqual(container.selectedID, note.id)
+
+        container.selectItem(id: nil)
+        XCTAssertNil(container.selectedID)
+    }
+
     private func makeContainer() -> (ShelfStore, CardContainerView, NSScrollView) {
         let store = ShelfStore(preview: true)
         let container = CardContainerView(store: store)

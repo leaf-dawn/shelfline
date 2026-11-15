@@ -304,6 +304,36 @@ final class ShelfCardView: NSView, NSDraggingSource {
         configureImage(for: item)
     }
 
+    private(set) var isFilteredOut = false
+    private var isKeyboardSelected = false
+
+    func setFilteredOut(_ value: Bool) {
+        guard isFilteredOut != value else { return }
+        isFilteredOut = value
+        alphaValue = value ? 0.26 : 1
+        if value {
+            isHovering = false
+            updateHover()
+        }
+    }
+
+    func setKeyboardSelected(_ selected: Bool) {
+        guard isKeyboardSelected != selected else { return }
+        isKeyboardSelected = selected
+        guard let layer else { return }
+        layer.borderWidth = selected ? 2 : 0.8
+        layer.borderColor = selected
+            ? NSColor.controlAccentColor.withAlphaComponent(0.9).cgColor
+            : NSColor.white.withAlphaComponent(0.65).cgColor
+        if selected {
+            let pulse = CABasicAnimation(keyPath: "borderWidth")
+            pulse.fromValue = 3.5
+            pulse.toValue = 2
+            pulse.duration = 0.18
+            layer.add(pulse, forKey: "selection-pulse")
+        }
+    }
+
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
@@ -353,6 +383,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
     override func mouseEntered(with event: NSEvent) {
         isHovering = true
         NotificationCenter.default.post(name: Notification.Name.shelflineCardHoverDidChange, object: itemID.uuidString)
+        guard !isFilteredOut else { return }
         updateHover()
     }
 
@@ -433,7 +464,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard !isEditingNote else { return }
+        guard !isEditingNote, !isFilteredOut else { return }
         mouseDownPoint = convert(event.locationInWindow, from: nil)
         didDrag = false
         dragMode = nil
@@ -441,7 +472,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard !isEditingNote, dragMode != .external, let item = store.item(id: itemID) else { return }
+        guard !isEditingNote, !isFilteredOut, dragMode != .external, let item = store.item(id: itemID) else { return }
         let point = convert(event.locationInWindow, from: nil)
         if !didDrag {
             guard hypot(point.x - mouseDownPoint.x, point.y - mouseDownPoint.y) > 4 else { return }

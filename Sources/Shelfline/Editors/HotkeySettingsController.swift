@@ -9,7 +9,7 @@ final class HotkeySettingsController: NSObject {
     init(controller: HotkeyController) {
         self.controller = controller
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 600, height: 320),
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 380),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -29,7 +29,7 @@ final class HotkeySettingsController: NSObject {
     private func configureContent() {
         guard let content = window.contentView else { return }
         for (index, action) in HotkeyAction.allCases.enumerated() {
-            let y = 244 - index * 54
+            let y = 304 - index * 54
             let label = NSTextField(labelWithString: action.displayName)
             label.frame = NSRect(x: 20, y: y + 5, width: 180, height: 24)
             content.addSubview(label)

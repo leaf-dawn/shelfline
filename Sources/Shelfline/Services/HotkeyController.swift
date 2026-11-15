@@ -1,6 +1,7 @@
 import AppKit
 
 enum HotkeyAction: String, CaseIterable {
+    case quickCapture
     case toggleLine
     case newNote
     case pasteNote
@@ -8,6 +9,7 @@ enum HotkeyAction: String, CaseIterable {
 
     var displayName: String {
         switch self {
+        case .quickCapture: return "快速捕获"
         case .toggleLine: return "显示 / 隐藏晾衣绳"
         case .newNote: return "新建便签"
         case .pasteNote: return "粘贴为便签"
@@ -37,7 +39,8 @@ final class HotkeyController {
         HotkeyOption(title: "N", value: 45), HotkeyOption(title: "O", value: 31),
         HotkeyOption(title: "P", value: 35), HotkeyOption(title: "Q", value: 12),
         HotkeyOption(title: "R", value: 15), HotkeyOption(title: "T", value: 17),
-        HotkeyOption(title: "V", value: 9), HotkeyOption(title: "W", value: 13)
+        HotkeyOption(title: "V", value: 9), HotkeyOption(title: "W", value: 13),
+        HotkeyOption(title: "空格", value: 49)
     ]
     var onAction: ((HotkeyAction) -> Void)?
 
@@ -57,6 +60,7 @@ final class HotkeyController {
             }
         }
         bindings = [
+            .quickCapture: HotkeyBinding(keyCode: 49, modifiers: Self.quickCaptureModifiers),
             .toggleLine: HotkeyBinding(keyCode: 17, modifiers: Self.defaultModifiers),
             .newNote: HotkeyBinding(keyCode: 45, modifiers: Self.defaultModifiers),
             .pasteNote: HotkeyBinding(keyCode: 9, modifiers: Self.defaultModifiers),
@@ -71,6 +75,10 @@ final class HotkeyController {
 
     static var defaultModifiers: Int {
         Int(NSEvent.ModifierFlags([.control, .option]).rawValue)
+    }
+
+    static var quickCaptureModifiers: Int {
+        Int(NSEvent.ModifierFlags([.command, .option]).rawValue)
     }
 
     static var modifierOptions: [HotkeyOption] {
