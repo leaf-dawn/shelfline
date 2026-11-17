@@ -22,8 +22,4 @@ enum PanelVisibilityPolicy {
     ) -> Bool {
         isVisible && !keepsVisible && !isDragging && !isPointerInside && elapsed > hideDelay
     }
-
-    static func shouldReveal(isVisible: Bool, isPaused: Bool, isPointerAtTopEdge: Bool) -> Bool {
-        !isVisible && !isPaused && isPointerAtTopEdge
-    }
 }

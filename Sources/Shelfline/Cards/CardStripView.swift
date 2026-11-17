@@ -4,9 +4,7 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
     var onAction: ((CardMenuAction) -> Void)?
     var onContentHeightRequest: ((CGFloat) -> Void)?
     var onRopePullBegin: (() -> Void)?
-    var onRopePull: ((CGFloat) -> Void)?
     var onRopePullEnd: (() -> Void)?
-    var onRopeDoubleClick: (() -> Void)?
 
     private let backdrop = StripBackdropView()
     private let scrollView = NSScrollView()
@@ -178,11 +176,9 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
 
     private func configureRopeHandle() {
         ropeHandle.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
-        ropeHandle.toolTip = "向下拉动展开卡片，向上推收起"
+        ropeHandle.toolTip = "点一下展开或收起卡片"
         ropeHandle.onPullBegin = { [weak self] in self?.onRopePullBegin?() }
-        ropeHandle.onPull = { [weak self] translation in self?.onRopePull?(translation) }
-        ropeHandle.onPullEnd = { [weak self] _ in self?.onRopePullEnd?() }
-        ropeHandle.onDoubleClick = { [weak self] in self?.onRopeDoubleClick?() }
+        ropeHandle.onPullEnd = { [weak self] in self?.onRopePullEnd?() }
         addSubview(ropeHandle)
     }
 

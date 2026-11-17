@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var calendarController: CalendarController?
     private var todayController: TodayController?
     private var classificationManagerController: ClassificationManagerController?
-    private var pauseItem: NSMenuItem?
+    private var alwaysVisibleItem: NSMenuItem?
     private var watchedFoldersMenu: NSMenu?
     private var appearanceMenu: NSMenu?
 
@@ -197,12 +197,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(appearanceItem)
         menu.addItem(makeMenuItem("快捷键…", action: #selector(showHotkeySettings)))
 
-        let pause = makeMenuItem("暂停顶部自动展开", action: #selector(togglePause))
-        pauseItem = pause
-        menu.addItem(pause)
+        let alwaysVisible = makeMenuItem("面板常显（不自动收起）", action: #selector(toggleAlwaysVisible))
+        alwaysVisibleItem = alwaysVisible
+        menu.addItem(alwaysVisible)
         menu.addItem(makeMenuItem("清空未固定卡片", action: #selector(clearUnpinned)))
         menu.addItem(.separator())
         menu.addItem(makeMenuItem("退出 Shelfline", action: #selector(quit), key: "q"))
+        menu.delegate = self
         status.menu = menu
     }
 
@@ -213,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        alwaysVisibleItem?.state = lineController?.keepsVisible == true ? .on : .off
         if menu == appearanceMenu {
             for item in menu.items {
                 item.state = item.representedObject as? String == AppearanceController.shared.theme.rawValue ? .on : .off
@@ -368,10 +370,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 symbolName: "keyboard"
             ) { [weak self] in self?.showHotkeySettings() },
             CommandPaletteCommand(
-                title: "暂停 / 恢复顶部自动展开",
-                subtitle: "临时阻止晾衣绳自动弹出",
-                symbolName: "pause.circle"
-            ) { [weak self] in self?.togglePause() },
+                title: "面板常显：开 / 关",
+                subtitle: "展开后不因指针移开而自动收起",
+                symbolName: "pin"
+            ) { [weak self] in self?.toggleAlwaysVisible() },
             CommandPaletteCommand(
                 title: "清空未固定卡片",
                 subtitle: "移除所有没有固定的卡片",
@@ -589,10 +591,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AppearanceController.shared.setTheme(theme)
     }
 
-    @objc private func togglePause() {
+    @objc private func toggleAlwaysVisible() {
         guard let lineController else { return }
-        lineController.isAutomaticRevealPaused.toggle()
-        pauseItem?.state = lineController.isAutomaticRevealPaused ? .on : .off
+        lineController.keepsVisible.toggle()
+        alwaysVisibleItem?.state = lineController.keepsVisible ? .on : .off
     }
 
     @objc private func clearUnpinned() {

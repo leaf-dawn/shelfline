@@ -3,7 +3,6 @@ import AppKit
 final class LinePanelController: NSObject {
     var onAction: ((CardMenuAction) -> Void)?
     var onCommandPalette: (() -> Void)?
-    var isAutomaticRevealPaused = false
     var keepsVisible = false
 
     private let store: ShelfStore
@@ -24,8 +23,6 @@ final class LinePanelController: NSObject {
     private var contentHeight = CardMetrics.panelHeight
     private var isEditingCard = false
     private var isPulling = false
-    private var pullBaseHeight: CGFloat = 0
-    private var pullTranslation: CGFloat = 0
     private let collapsedHeight = RopeHandleView.collapsedHeight
     private let collapsedWidth: CGFloat = 60
     private let undoToast = NSTextField(labelWithString: "")
@@ -57,9 +54,7 @@ final class LinePanelController: NSObject {
             self?.setPanelHeight(height)
         }
         stripView.onRopePullBegin = { [weak self] in self?.beginPull() }
-        stripView.onRopePull = { [weak self] translation in self?.updatePull(translation) }
         stripView.onRopePullEnd = { [weak self] in self?.endPull() }
-        stripView.onRopeDoubleClick = { [weak self] in self?.toggle() }
         configureUndoToast()
 
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
@@ -235,53 +230,14 @@ final class LinePanelController: NSObject {
         isPulling = true
         transitionID += 1
         lastHover = Date()
-        pullTranslation = 0
-        pullBaseHeight = isVisible ? currentHeight : collapsedHeight
-        if !isVisible {
-            isVisible = true
-            currentHeight = collapsedHeight
-            stripView.setCollapsed(false)
-            stripView.setContentAlphaImmediately(0)
-            panel.setFrame(expandedFrame(height: collapsedHeight, in: screenVisibleFrame), display: false)
-            panel.orderFrontRegardless()
-        }
     }
 
-    private func updatePull(_ translation: CGFloat) {
-        guard isPulling else { return }
-        lastHover = Date()
-        pullTranslation = translation
-        let height = RopeHandleView.pulledHeight(
-            base: pullBaseHeight,
-            translation: translation,
-            minimum: collapsedHeight,
-            maximum: max(contentHeight, collapsedHeight)
-        )
-        if height > collapsedHeight + 6 { stripView.setCollapsed(false) }
-        let reveal = min(1, max(0, (height - collapsedHeight) / 84))
-        stripView.setContentAlphaImmediately(reveal)
-        guard abs(height - currentHeight) > 0.2 else { return }
-        currentHeight = height
-        panel.setFrame(expandedFrame(height: height, in: screenVisibleFrame), display: true)
-        panel.invalidateShadow()
-    }
-
+    /// 拉动一次只切换状态：收起时展开，展开时收回。
     private func endPull() {
         guard isPulling else { return }
         isPulling = false
         lastHover = Date()
-        guard !RopeHandleView.shouldCollapse(
-            height: currentHeight,
-            translation: pullTranslation,
-            minimum: collapsedHeight
-        ) else {
-            hide()
-            return
-        }
-        isVisible = true
-        stripView.setCollapsed(false)
-        stripView.animateContentAlpha(1, duration: 0.12)
-        animateHeight(to: max(contentHeight, collapsedHeight), duration: 0.18)
+        toggle()
     }
 
     private func setPanelHeight(_ height: CGFloat) {
@@ -489,15 +445,6 @@ final class LinePanelController: NSObject {
             ) {
                 hide()
             }
-            return
         }
-
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }),
-              PanelVisibilityPolicy.shouldReveal(
-                isVisible: isVisible,
-                isPaused: isAutomaticRevealPaused,
-                isPointerAtTopEdge: mouse.y >= screen.frame.maxY - 3
-              ) else { return }
-        show(on: screen)
     }
 }

@@ -13,11 +13,8 @@ final class PanelVisibilityPolicyTests: XCTestCase {
         XCTAssertFalse(shouldHide(isPointerInside: true, elapsed: 10))
     }
 
-    func testRevealRequiresTopEdgeAndEnabledAutomaticReveal() {
-        XCTAssertTrue(PanelVisibilityPolicy.shouldReveal(isVisible: false, isPaused: false, isPointerAtTopEdge: true))
-        XCTAssertFalse(PanelVisibilityPolicy.shouldReveal(isVisible: true, isPaused: false, isPointerAtTopEdge: true))
-        XCTAssertFalse(PanelVisibilityPolicy.shouldReveal(isVisible: false, isPaused: true, isPointerAtTopEdge: true))
-        XCTAssertFalse(PanelVisibilityPolicy.shouldReveal(isVisible: false, isPaused: false, isPointerAtTopEdge: false))
+    func testCollapsedPanelIsNotTreatedAsVisible() {
+        XCTAssertFalse(PanelVisibilityPolicy.shouldHide(isVisible: false, keepsVisible: false, isDragging: false, isPointerInside: false, elapsed: 10))
     }
 
     private func shouldHide(

@@ -8,24 +8,6 @@ final class RopeHandleTests: XCTestCase {
         _ = NSApplication.shared
     }
 
-    func testPullingDownGrowsPanelHeight() {
-        XCTAssertEqual(
-            RopeHandleView.pulledHeight(base: 52, translation: 40, minimum: 52, maximum: 220),
-            92
-        )
-    }
-
-    func testPulledHeightStaysInsideBounds() {
-        XCTAssertEqual(
-            RopeHandleView.pulledHeight(base: 52, translation: 400, minimum: 52, maximum: 220),
-            220
-        )
-        XCTAssertEqual(
-            RopeHandleView.pulledHeight(base: 140, translation: -200, minimum: 52, maximum: 220),
-            52
-        )
-    }
-
     func testCollapsedHeightFitsTheHandle() {
         XCTAssertGreaterThanOrEqual(RopeHandleView.collapsedHeight, RopeHandleView.height)
     }
@@ -53,16 +35,6 @@ final class RopeHandleTests: XCTestCase {
         strip.setCollapsed(false)
         XCTAssertFalse(strip.isCollapsedState)
         XCTAssertTrue(strip.isShowingChips)
-    }
-
-    func testPushingUpCollapsesDespiteSmallScreenMargin() {
-        XCTAssertTrue(RopeHandleView.shouldCollapse(height: 280, translation: -20, minimum: 52))
-        XCTAssertFalse(RopeHandleView.shouldCollapse(height: 280, translation: 6, minimum: 52))
-    }
-
-    func testShortPullCollapses() {
-        XCTAssertTrue(RopeHandleView.shouldCollapse(height: 86, translation: 34, minimum: 52))
-        XCTAssertFalse(RopeHandleView.shouldCollapse(height: 220, translation: 168, minimum: 52))
     }
 
     func testPanelStatesShareTopEdgeAndHorizontalCenter() {
