@@ -8,6 +8,7 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
     var onRopePullEnd: (() -> Void)?
     var onRopeDoubleClick: (() -> Void)?
 
+    private let backdrop = StripBackdropView()
     private let scrollView = NSScrollView()
     private let container: CardContainerView
     private let dropZone: RemoveDropZoneView
@@ -39,6 +40,10 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 220))
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
+
+        backdrop.frame = bounds
+        backdrop.autoresizingMask = [.width, .height]
+        addSubview(backdrop)
 
         scrollView.frame = bounds
         scrollView.autoresizingMask = [.width, .height]
@@ -143,6 +148,32 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         searchField.isHidden = collapsed || !isFiltering
         chips.forEach { $0.isHidden = collapsed || isFiltering }
         needsLayout = true
+    }
+
+    // MARK: - Content visibility
+
+    private(set) var contentAlpha: CGFloat = 1
+
+    func setContentAlphaImmediately(_ alpha: CGFloat) {
+        contentAlpha = alpha
+        backdrop.alphaValue = alpha
+        scrollView.alphaValue = alpha
+        newCardButton.alphaValue = alpha
+        searchField.alphaValue = alpha
+        chips.forEach { $0.alphaValue = alpha }
+    }
+
+    func animateContentAlpha(_ alpha: CGFloat, duration: TimeInterval) {
+        contentAlpha = alpha
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            backdrop.animator().alphaValue = alpha
+            scrollView.animator().alphaValue = alpha
+            newCardButton.animator().alphaValue = alpha
+            searchField.animator().alphaValue = alpha
+            for chip in chips { chip.animator().alphaValue = alpha }
+        }
     }
 
     private func configureRopeHandle() {
@@ -323,6 +354,7 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
 
     override func layout() {
         super.layout()
+        backdrop.frame = bounds
         scrollView.frame = bounds
         container.updateViewport()
         dropZone.frame = NSRect(x: bounds.width - 156, y: bounds.height - 178, width: 132, height: 132)
@@ -336,6 +368,10 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         )
         layoutChips()
     }
+}
+
+private final class StripBackdropView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func draw(_ dirtyRect: NSRect) {
         let gradient = NSGradient(colors: [

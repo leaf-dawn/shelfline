@@ -161,22 +161,18 @@ final class LinePanelController: NSObject {
     }
 
     private func collapsedFrame(in visible: NSRect) -> NSRect {
-        NSRect(
-            x: visible.midX - collapsedWidth / 2,
-            y: visible.maxY - collapsedHeight,
-            width: collapsedWidth,
-            height: collapsedHeight
-        )
+        PanelGeometry.collapsedFrame(in: visible, width: collapsedWidth, height: collapsedHeight)
     }
 
     private func expandedFrame(height: CGFloat, in visible: NSRect) -> NSRect {
-        NSRect(x: visible.minX, y: visible.maxY - height, width: visible.width, height: height)
+        PanelGeometry.expandedFrame(height: height, in: visible)
     }
 
     func presentCollapsed() {
         isVisible = false
         currentHeight = collapsedHeight
         stripView.setCollapsed(true)
+        stripView.setContentAlphaImmediately(0)
         panel.alphaValue = 1
         panel.setFrame(collapsedFrame(in: screenVisibleFrame), display: false)
         panel.orderFrontRegardless()
@@ -187,27 +183,30 @@ final class LinePanelController: NSObject {
         guard let targetScreen else { return }
         let visible = targetScreen.visibleFrame
         let height = max(contentHeight, collapsedHeight)
-        let target = expandedFrame(height: height, in: visible)
         lastHover = Date()
         transitionID += 1
 
         if isVisible {
-            panel.animator().setFrame(target, display: true)
+            animateHeight(to: height, in: visible)
             return
         }
+
         isVisible = true
-        currentHeight = height
+        currentHeight = collapsedHeight
         stripView.setCollapsed(false)
-        if !panel.isVisible {
-            panel.setFrame(collapsedFrame(in: visible), display: false)
-            panel.orderFrontRegardless()
-        }
+        stripView.setContentAlphaImmediately(0)
+        panel.setFrame(expandedFrame(height: collapsedHeight, in: visible), display: false)
+        panel.orderFrontRegardless()
         panel.alphaValue = 1
+
+        stripView.animateContentAlpha(1, duration: 0.2)
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.3
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.85, 0.25, 1)
-            panel.animator().setFrame(target, display: true)
+            context.duration = 0.2
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.8, 0.3, 1)
+            panel.animator().setFrame(expandedFrame(height: height, in: visible), display: true)
         }
+        currentHeight = height
+        panel.invalidateShadow()
     }
 
     func hide() {
@@ -215,14 +214,16 @@ final class LinePanelController: NSObject {
         isVisible = false
         transitionID += 1
         let completedTransition = transitionID
-        let target = collapsedFrame(in: screenVisibleFrame)
+        stripView.animateContentAlpha(0, duration: 0.12)
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.22
+            context.duration = 0.16
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            panel.animator().setFrame(target, display: true)
+            panel.animator().setFrame(expandedFrame(height: collapsedHeight, in: screenVisibleFrame), display: true)
         }, completionHandler: { [weak self] in
             guard let self, self.transitionID == completedTransition, !self.isVisible else { return }
             self.currentHeight = self.collapsedHeight
+            self.stripView.setContentAlphaImmediately(0)
+            self.panel.setFrame(self.collapsedFrame(in: self.screenVisibleFrame), display: false)
             self.stripView.setCollapsed(true)
             self.undoToast.alphaValue = 0
             self.undoToast.isHidden = true
@@ -232,12 +233,17 @@ final class LinePanelController: NSObject {
     private func beginPull() {
         guard !isCardDragging, !isEditingCard else { return }
         isPulling = true
+        transitionID += 1
         lastHover = Date()
         pullTranslation = 0
         pullBaseHeight = isVisible ? currentHeight : collapsedHeight
         if !isVisible {
             isVisible = true
             currentHeight = collapsedHeight
+            stripView.setCollapsed(false)
+            stripView.setContentAlphaImmediately(0)
+            panel.setFrame(expandedFrame(height: collapsedHeight, in: screenVisibleFrame), display: false)
+            panel.orderFrontRegardless()
         }
     }
 
@@ -252,9 +258,12 @@ final class LinePanelController: NSObject {
             maximum: max(contentHeight, collapsedHeight)
         )
         if height > collapsedHeight + 6 { stripView.setCollapsed(false) }
+        let reveal = min(1, max(0, (height - collapsedHeight) / 84))
+        stripView.setContentAlphaImmediately(reveal)
         guard abs(height - currentHeight) > 0.2 else { return }
         currentHeight = height
         panel.setFrame(expandedFrame(height: height, in: screenVisibleFrame), display: true)
+        panel.invalidateShadow()
     }
 
     private func endPull() {
@@ -271,7 +280,8 @@ final class LinePanelController: NSObject {
         }
         isVisible = true
         stripView.setCollapsed(false)
-        animateHeight(to: max(contentHeight, collapsedHeight))
+        stripView.animateContentAlpha(1, duration: 0.12)
+        animateHeight(to: max(contentHeight, collapsedHeight), duration: 0.18)
     }
 
     private func setPanelHeight(_ height: CGFloat) {
@@ -281,12 +291,18 @@ final class LinePanelController: NSObject {
         animateHeight(to: height)
     }
 
-    private func animateHeight(to height: CGFloat) {
+    private func animateHeight(to height: CGFloat, duration: TimeInterval = 0.15, in visible: NSRect? = nil) {
         currentHeight = height
         guard isVisible, !isPulling else { return }
-        let target = expandedFrame(height: height, in: screenVisibleFrame)
+        let target = expandedFrame(height: height, in: visible ?? screenVisibleFrame)
+        var frame = panel.frame
+        if abs(frame.width - target.width) > 0.5 || abs(frame.minX - target.minX) > 0.5 {
+            frame.origin.x = target.minX
+            frame.size.width = target.width
+            panel.setFrame(frame, display: false)
+        }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.15
+            context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().setFrame(target, display: true)
         }

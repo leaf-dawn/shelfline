@@ -64,4 +64,32 @@ final class RopeHandleTests: XCTestCase {
         XCTAssertTrue(RopeHandleView.shouldCollapse(height: 86, translation: 34, minimum: 52))
         XCTAssertFalse(RopeHandleView.shouldCollapse(height: 220, translation: 168, minimum: 52))
     }
+
+    func testPanelStatesShareTopEdgeAndHorizontalCenter() {
+        let visible = NSRect(x: 0, y: 30, width: 2560, height: 1410)
+        let collapsed = PanelGeometry.collapsedFrame(in: visible, width: 60, height: 52)
+        let expanded = PanelGeometry.expandedFrame(height: 297, in: visible)
+
+        XCTAssertEqual(collapsed.maxY, expanded.maxY)
+        XCTAssertEqual(collapsed.midX, expanded.midX)
+        XCTAssertEqual(collapsed.width, 60)
+        XCTAssertEqual(collapsed.height, 52)
+    }
+
+    func testExpandedFrameSpansVisibleWidth() {
+        let visible = NSRect(x: 100, y: 40, width: 1200, height: 800)
+        let expanded = PanelGeometry.expandedFrame(height: 220, in: visible)
+
+        XCTAssertEqual(expanded.minX, visible.minX)
+        XCTAssertEqual(expanded.width, visible.width)
+        XCTAssertEqual(expanded.maxY, visible.maxY)
+    }
+
+    func testContentAlphaCanBeDrivenIndependentlyOfRope() {
+        let strip = CardStripView(store: ShelfStore(preview: true))
+        strip.setContentAlphaImmediately(0)
+        XCTAssertEqual(strip.contentAlpha, 0)
+        strip.animateContentAlpha(1, duration: 0)
+        XCTAssertEqual(strip.contentAlpha, 1)
+    }
 }
