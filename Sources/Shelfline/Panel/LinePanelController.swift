@@ -21,7 +21,12 @@ final class LinePanelController: NSObject {
     private var hoveredItemID: ShelfItem.ID?
     private var transitionID = 0
     private var currentHeight = CardMetrics.panelHeight
+    private var contentHeight = CardMetrics.panelHeight
     private var isEditingCard = false
+    private var isPulling = false
+    private var pullBaseHeight: CGFloat = 0
+    private let collapsedHeight = RopeHandleView.collapsedHeight
+    private let collapsedWidth: CGFloat = 60
     private let undoToast = NSTextField(labelWithString: "")
     private var undoToastTimer: Timer?
 
@@ -50,6 +55,10 @@ final class LinePanelController: NSObject {
         stripView.onContentHeightRequest = { [weak self] height in
             self?.setPanelHeight(height)
         }
+        stripView.onRopePullBegin = { [weak self] in self?.beginPull() }
+        stripView.onRopePull = { [weak self] translation in self?.updatePull(translation) }
+        stripView.onRopePullEnd = { [weak self] in self?.endPull() }
+        stripView.onRopeDoubleClick = { [weak self] in self?.toggle() }
         configureUndoToast()
 
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
@@ -146,11 +155,38 @@ final class LinePanelController: NSObject {
         observers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
+    private var screenVisibleFrame: NSRect {
+        (panel.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+
+    private func collapsedFrame(in visible: NSRect) -> NSRect {
+        NSRect(
+            x: visible.midX - collapsedWidth / 2,
+            y: visible.maxY - collapsedHeight,
+            width: collapsedWidth,
+            height: collapsedHeight
+        )
+    }
+
+    private func expandedFrame(height: CGFloat, in visible: NSRect) -> NSRect {
+        NSRect(x: visible.minX, y: visible.maxY - height, width: visible.width, height: height)
+    }
+
+    func presentCollapsed() {
+        isVisible = false
+        currentHeight = collapsedHeight
+        stripView.setCollapsed(true)
+        panel.alphaValue = 1
+        panel.setFrame(collapsedFrame(in: screenVisibleFrame), display: false)
+        panel.orderFrontRegardless()
+    }
+
     func show(on screen: NSScreen? = nil) {
         let targetScreen = screen ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         guard let targetScreen else { return }
         let visible = targetScreen.visibleFrame
-        let target = NSRect(x: visible.minX, y: visible.maxY - currentHeight, width: visible.width, height: currentHeight)
+        let height = max(contentHeight, collapsedHeight)
+        let target = expandedFrame(height: height, in: visible)
         lastHover = Date()
         transitionID += 1
 
@@ -159,39 +195,89 @@ final class LinePanelController: NSObject {
             return
         }
         isVisible = true
-        panel.setFrame(NSRect(x: target.minX, y: target.maxY - 10, width: target.width, height: target.height), display: false)
-        panel.alphaValue = 0
-        panel.orderFrontRegardless()
+        currentHeight = height
+        stripView.setCollapsed(false)
+        if !panel.isVisible {
+            panel.setFrame(collapsedFrame(in: visible), display: false)
+            panel.orderFrontRegardless()
+        }
+        panel.alphaValue = 1
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.32
+            context.duration = 0.3
             context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.85, 0.25, 1)
             panel.animator().setFrame(target, display: true)
-            panel.animator().alphaValue = 1
         }
     }
 
     func hide() {
-        guard isVisible, !isCardDragging, !isEditingCard else { return }
+        guard isVisible, !isCardDragging, !isEditingCard, !isPulling else { return }
         isVisible = false
         transitionID += 1
         let completedTransition = transitionID
+        let target = collapsedFrame(in: screenVisibleFrame)
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.2
+            context.duration = 0.22
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            panel.animator().setFrame(panel.frame.offsetBy(dx: 0, dy: currentHeight - 8), display: true)
-            panel.animator().alphaValue = 0
+            panel.animator().setFrame(target, display: true)
         }, completionHandler: { [weak self] in
             guard let self, self.transitionID == completedTransition, !self.isVisible else { return }
-            self.panel.orderOut(nil)
+            self.currentHeight = self.collapsedHeight
+            self.stripView.setCollapsed(true)
+            self.undoToast.alphaValue = 0
+            self.undoToast.isHidden = true
         })
     }
 
-    private func setPanelHeight(_ height: CGFloat) {
-        guard abs(height - currentHeight) > 0.5 else { return }
+    private func beginPull() {
+        guard !isCardDragging, !isEditingCard else { return }
+        isPulling = true
+        lastHover = Date()
+        pullBaseHeight = isVisible ? currentHeight : collapsedHeight
+        if !isVisible {
+            isVisible = true
+            currentHeight = collapsedHeight
+            stripView.setCollapsed(false)
+        }
+    }
+
+    private func updatePull(_ translation: CGFloat) {
+        guard isPulling else { return }
+        lastHover = Date()
+        let height = RopeHandleView.pulledHeight(
+            base: pullBaseHeight,
+            translation: translation,
+            minimum: collapsedHeight,
+            maximum: max(contentHeight, collapsedHeight)
+        )
+        guard abs(height - currentHeight) > 0.2 else { return }
         currentHeight = height
-        guard isVisible else { return }
-        let top = panel.frame.maxY
-        let target = NSRect(x: panel.frame.minX, y: top - height, width: panel.frame.width, height: height)
+        panel.setFrame(expandedFrame(height: height, in: screenVisibleFrame), display: true)
+    }
+
+    private func endPull() {
+        guard isPulling else { return }
+        isPulling = false
+        lastHover = Date()
+        guard currentHeight >= collapsedHeight + 48 else {
+            hide()
+            return
+        }
+        isVisible = true
+        stripView.setCollapsed(false)
+        animateHeight(to: max(contentHeight, collapsedHeight))
+    }
+
+    private func setPanelHeight(_ height: CGFloat) {
+        guard abs(height - contentHeight) > 0.5 else { return }
+        contentHeight = height
+        guard isVisible, !isPulling else { return }
+        animateHeight(to: height)
+    }
+
+    private func animateHeight(to height: CGFloat) {
+        currentHeight = height
+        guard isVisible, !isPulling else { return }
+        let target = expandedFrame(height: height, in: screenVisibleFrame)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.15
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -361,6 +447,10 @@ final class LinePanelController: NSObject {
         if isCardDragging {
             lastHover = Date()
             stripView.autoScrollIfNeeded(screenPoint: mouse)
+            return
+        }
+        if isPulling {
+            lastHover = Date()
             return
         }
         if isVisible {

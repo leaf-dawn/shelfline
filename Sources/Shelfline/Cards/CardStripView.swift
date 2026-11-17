@@ -3,10 +3,15 @@ import AppKit
 final class CardStripView: NSView, NSSearchFieldDelegate {
     var onAction: ((CardMenuAction) -> Void)?
     var onContentHeightRequest: ((CGFloat) -> Void)?
+    var onRopePullBegin: (() -> Void)?
+    var onRopePull: ((CGFloat) -> Void)?
+    var onRopePullEnd: (() -> Void)?
+    var onRopeDoubleClick: (() -> Void)?
 
     private let scrollView = NSScrollView()
     private let container: CardContainerView
     private let dropZone: RemoveDropZoneView
+    private let ropeHandle = RopeHandleView()
     private let newCardButton = NSButton()
     private let searchField = NSSearchField()
     private let chipDefinitions: [(title: String, kinds: Set<ShelfItemKind>)] = [
@@ -20,10 +25,13 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
     private var chips: [NSButton] = []
     private var activeChipIndex = 0
     private var isFiltering = false
+    private var isCollapsed = false
     private var observers: [NSObjectProtocol] = []
 
     var isFilteringCards: Bool { isFiltering }
     var selectedCard: ShelfItem? { container.selectedItem }
+    var isCollapsedState: Bool { isCollapsed }
+    var ropeFrame: NSRect { ropeHandle.frame }
 
     init(store: ShelfStore) {
         container = CardContainerView(store: store)
@@ -70,6 +78,7 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         addSubview(searchField)
 
         configureChips()
+        configureRopeHandle()
 
         container.onAction = { [weak self] action in self?.onAction?(action) }
         container.onRequestPanelHeight = { [weak self] height in
@@ -123,6 +132,29 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         container.beginAddingTodo(itemID: itemID)
     }
 
+    // MARK: - Collapsed rope
+
+    func setCollapsed(_ collapsed: Bool) {
+        guard collapsed != isCollapsed else { return }
+        isCollapsed = collapsed
+        scrollView.isHidden = collapsed
+        newCardButton.isHidden = collapsed
+        dropZone.isHidden = true
+        searchField.isHidden = collapsed || !isFiltering
+        chips.forEach { $0.isHidden = collapsed || isFiltering }
+        needsLayout = true
+    }
+
+    private func configureRopeHandle() {
+        ropeHandle.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
+        ropeHandle.toolTip = "向下拉动展开卡片，向上推收起"
+        ropeHandle.onPullBegin = { [weak self] in self?.onRopePullBegin?() }
+        ropeHandle.onPull = { [weak self] translation in self?.onRopePull?(translation) }
+        ropeHandle.onPullEnd = { [weak self] _ in self?.onRopePullEnd?() }
+        ropeHandle.onDoubleClick = { [weak self] in self?.onRopeDoubleClick?() }
+        addSubview(ropeHandle)
+    }
+
     // MARK: - Filter
 
     func beginFilter() {
@@ -142,7 +174,7 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         guard isFiltering else { return }
         isFiltering = false
         searchField.isHidden = true
-        chips.forEach { $0.isHidden = false }
+        chips.forEach { $0.isHidden = isCollapsed }
         if reset {
             searchField.stringValue = ""
             container.filter = CardFilter()
@@ -296,6 +328,12 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         dropZone.frame = NSRect(x: bounds.width - 156, y: bounds.height - 178, width: 132, height: 132)
         newCardButton.frame = NSRect(x: bounds.width - 76, y: bounds.height - 152, width: 52, height: 52)
         searchField.frame = NSRect(x: 16, y: bounds.height - 32, width: 280, height: 24)
+        ropeHandle.frame = NSRect(
+            x: (bounds.width - RopeHandleView.width) / 2,
+            y: bounds.height - RopeHandleView.height,
+            width: RopeHandleView.width,
+            height: RopeHandleView.height
+        )
         layoutChips()
     }
 

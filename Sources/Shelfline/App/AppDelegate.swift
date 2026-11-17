@@ -42,6 +42,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotkeyController.onAction = { [weak self] action in self?.handleHotkeyAction(action) }
         hotkeyController.start()
         presentStorageNoticeIfNeeded()
+        if !CommandLine.arguments.contains(where: { $0.hasPrefix("--render-preview=") }) {
+            line.presentCollapsed()
+        }
         if CommandLine.arguments.contains("--show-line") {
             line.keepsVisible = true
             line.show()
