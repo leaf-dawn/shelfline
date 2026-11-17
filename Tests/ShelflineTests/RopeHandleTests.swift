@@ -54,4 +54,14 @@ final class RopeHandleTests: XCTestCase {
         XCTAssertFalse(strip.isCollapsedState)
         XCTAssertTrue(strip.isShowingChips)
     }
+
+    func testPushingUpCollapsesDespiteSmallScreenMargin() {
+        XCTAssertTrue(RopeHandleView.shouldCollapse(height: 280, translation: -20, minimum: 52))
+        XCTAssertFalse(RopeHandleView.shouldCollapse(height: 280, translation: 6, minimum: 52))
+    }
+
+    func testShortPullCollapses() {
+        XCTAssertTrue(RopeHandleView.shouldCollapse(height: 86, translation: 34, minimum: 52))
+        XCTAssertFalse(RopeHandleView.shouldCollapse(height: 220, translation: 168, minimum: 52))
+    }
 }

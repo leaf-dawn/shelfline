@@ -25,6 +25,7 @@ final class LinePanelController: NSObject {
     private var isEditingCard = false
     private var isPulling = false
     private var pullBaseHeight: CGFloat = 0
+    private var pullTranslation: CGFloat = 0
     private let collapsedHeight = RopeHandleView.collapsedHeight
     private let collapsedWidth: CGFloat = 60
     private let undoToast = NSTextField(labelWithString: "")
@@ -232,23 +233,25 @@ final class LinePanelController: NSObject {
         guard !isCardDragging, !isEditingCard else { return }
         isPulling = true
         lastHover = Date()
+        pullTranslation = 0
         pullBaseHeight = isVisible ? currentHeight : collapsedHeight
         if !isVisible {
             isVisible = true
             currentHeight = collapsedHeight
-            stripView.setCollapsed(false)
         }
     }
 
     private func updatePull(_ translation: CGFloat) {
         guard isPulling else { return }
         lastHover = Date()
+        pullTranslation = translation
         let height = RopeHandleView.pulledHeight(
             base: pullBaseHeight,
             translation: translation,
             minimum: collapsedHeight,
             maximum: max(contentHeight, collapsedHeight)
         )
+        if height > collapsedHeight + 6 { stripView.setCollapsed(false) }
         guard abs(height - currentHeight) > 0.2 else { return }
         currentHeight = height
         panel.setFrame(expandedFrame(height: height, in: screenVisibleFrame), display: true)
@@ -258,7 +261,11 @@ final class LinePanelController: NSObject {
         guard isPulling else { return }
         isPulling = false
         lastHover = Date()
-        guard currentHeight >= collapsedHeight + 48 else {
+        guard !RopeHandleView.shouldCollapse(
+            height: currentHeight,
+            translation: pullTranslation,
+            minimum: collapsedHeight
+        ) else {
             hide()
             return
         }
