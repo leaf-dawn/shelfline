@@ -295,6 +295,95 @@ final class CardContainerViewTests: XCTestCase {
         XCTAssertNil(container.selectedID)
     }
 
+    func testReloadSettlesOverlappingCardsWithoutOverlap() {
+        let (store, container, _) = makeContainer()
+        let first = store.addNote(text: "一")
+        let second = store.addNote(text: "二")
+        let third = store.addNote(text: "三")
+        store.setNormalizedPositions([first.id: 0.4, second.id: 0.4, third.id: 0.4])
+
+        container.reloadCards()
+
+        assertNoOverlap(in: container, minimumGap: DesignTokens.Spacing.cardGap)
+    }
+
+    func testDraggingCardPushesNeighbourAside() {
+        let (store, container, _) = makeContainer()
+        let first = store.addNote(text: "左")
+        let second = store.addNote(text: "右")
+        container.reloadCards()
+        let left = cardView(for: first.id, in: container)
+        let right = cardView(for: second.id, in: container)
+        let originalRightMidX = right.frame.midX
+
+        container.beginReorder(id: first.id, at: NSPoint(x: left.frame.midX, y: 100))
+        container.updateReorder(id: first.id, at: NSPoint(x: originalRightMidX - 90, y: 100))
+
+        XCTAssertGreaterThan(right.frame.midX, originalRightMidX, "拖拽中的卡片应推开右侧邻居")
+        assertNoOverlap(in: container, minimumGap: DesignTokens.Spacing.cardGap)
+    }
+
+    func testDraggingBackLetsPushedNeighbourSpringHome() {
+        let (store, container, _) = makeContainer()
+        let first = store.addNote(text: "左")
+        let second = store.addNote(text: "右")
+        container.reloadCards()
+        let left = cardView(for: first.id, in: container)
+        let right = cardView(for: second.id, in: container)
+        let originalRightMidX = right.frame.midX
+        let originalLeftMidX = left.frame.midX
+
+        container.beginReorder(id: first.id, at: NSPoint(x: left.frame.midX, y: 100))
+        container.updateReorder(id: first.id, at: NSPoint(x: originalLeftMidX + 120, y: 100))
+        XCTAssertGreaterThan(right.frame.midX, originalRightMidX, "推近时应推开邻居")
+
+        container.updateReorder(id: first.id, at: NSPoint(x: originalLeftMidX, y: 100))
+        XCTAssertEqual(right.frame.midX, originalRightMidX, accuracy: 0.5, "拖回原位后邻居应弹回")
+        assertNoOverlap(in: container, minimumGap: DesignTokens.Spacing.cardGap)
+    }
+
+    func testFinishingDragSettlesAndPersistsPositions() {
+        let (store, container, _) = makeContainer()
+        let first = store.addNote(text: "左")
+        let second = store.addNote(text: "右")
+        container.reloadCards()
+        let left = cardView(for: first.id, in: container)
+        let right = cardView(for: second.id, in: container)
+
+        container.beginReorder(id: first.id, at: NSPoint(x: left.frame.midX, y: 100))
+        container.updateReorder(id: first.id, at: NSPoint(x: right.frame.midX + 120, y: 100))
+        container.finishReorder(id: first.id)
+
+        assertNoOverlap(in: container, minimumGap: DesignTokens.Spacing.cardGap)
+        let width = container.bounds.width - CardMetrics.edgeMargin * 2
+        for item in store.visibleItems {
+            let card = cardView(for: item.id, in: container)
+            let expected = CardMetrics.edgeMargin + CGFloat(item.normalizedX ?? 0) * width
+            XCTAssertEqual(card.frame.midX, expected, accuracy: 0.5, "松手后应持久化整理后的位置")
+        }
+    }
+
+    private func assertNoOverlap(
+        in container: CardContainerView,
+        minimumGap: CGFloat,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let cards = container.subviews
+            .compactMap { $0 as? ShelfCardView }
+            .sorted { $0.frame.midX < $1.frame.midX }
+        for pair in zip(cards, cards.dropFirst()) {
+            let gap = pair.1.frame.minX - pair.0.frame.maxX
+            XCTAssertGreaterThanOrEqual(
+                gap,
+                minimumGap - 0.01,
+                "卡片 \(pair.0.frame) 与 \(pair.1.frame) 间距不足 \(minimumGap)",
+                file: file,
+                line: line
+            )
+        }
+    }
+
     private func makeContainer() -> (ShelfStore, CardContainerView, NSScrollView) {
         let store = ShelfStore(preview: true)
         let container = CardContainerView(store: store)

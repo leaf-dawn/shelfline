@@ -720,7 +720,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
             NotificationCenter.default.post(name: Notification.Name.shelflineCardReorderDidBegin, object: nil)
             containerView?.beginReorder(
                 id: itemID,
-                at: containerView?.convert(point, from: self) ?? point,
+                at: containerView?.convert(mouseDownPoint, from: self) ?? mouseDownPoint,
                 allowsMerge: event.modifierFlags.contains(.option)
             )
         }

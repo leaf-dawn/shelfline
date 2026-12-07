@@ -13,6 +13,7 @@ enum DesignTokens {
         static let cardInset: CGFloat = 14
         static let rowGap: CGFloat = 6
         static let chipGap: CGFloat = 4
+        static let cardGap: CGFloat = 16
     }
 
     enum Typography {

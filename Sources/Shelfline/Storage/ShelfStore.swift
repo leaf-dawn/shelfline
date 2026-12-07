@@ -235,6 +235,30 @@ final class ShelfStore {
         }
     }
 
+    /// 批量写回整理后的横向位置；同一叠的卡片保持对齐。不触发界面刷新，
+    /// 避免布局过程中的保存再次触发重新布局。
+    func setNormalizedPositions(_ positions: [ShelfItem.ID: Double]) {
+        guard !positions.isEmpty else { return }
+        var changed = false
+        for (id, rawPosition) in positions {
+            guard let target = items.first(where: { $0.id == id }) else { continue }
+            let clamped = min(1, max(0, rawPosition))
+            let ids: Set<ShelfItem.ID>
+            if let stackID = target.stackID {
+                ids = Set(items.filter { $0.stackID == stackID }.map(\.id))
+            } else {
+                ids = [id]
+            }
+            for index in items.indices where ids.contains(items[index].id) {
+                if items[index].normalizedX != clamped {
+                    items[index].normalizedX = clamped
+                    changed = true
+                }
+            }
+        }
+        if changed { save() }
+    }
+
     func updateNote(id: ShelfItem.ID, text: String) {
         guard let index = items.firstIndex(where: { $0.id == id && $0.kind == .note }) else { return }
         items[index].text = text
@@ -526,9 +550,9 @@ final class ShelfStore {
     }
 
     private func nextAvailablePosition(for kind: ShelfItemKind = .file) -> Double {
-        let canvas = 2400 - CardMetrics.edgeMargin * 2
+        let canvas = CardMetrics.designCanvasWidth - CardMetrics.edgeMargin * 2
         let toNormalized = { (points: CGFloat) in Double(points / canvas) }
-        let padding = toNormalized(14)
+        let padding = toNormalized(DesignTokens.Spacing.cardGap)
         let newHalf = toNormalized(CardMetrics.size(for: kind).width) / 2
         let existing = sortedItems.compactMap { item -> (center: Double, halfWidth: Double)? in
             guard let position = item.normalizedX else { return nil }

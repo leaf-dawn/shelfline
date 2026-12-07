@@ -9,6 +9,8 @@ final class CardContainerView: NSView {
     private var isReceivingDrag = false
     private var reorderID: ShelfItem.ID?
     private var reorderGrabOffset: CGFloat = 0
+    /// 拖拽开始时各卡的中心，作为“原位”：邻卡被推开后能随拖拽卡远离而弹回。
+    private var reorderHomes: [CardLayoutEngine.Box] = []
     private var mergeTargetID: ShelfItem.ID?
     private var hintLabel: NSTextField?
     private var hasLoadedCards = false
@@ -82,59 +84,92 @@ final class CardContainerView: NSView {
     func beginReorder(id: ShelfItem.ID, at point: NSPoint, allowsMerge: Bool = false) {
         guard let dragged = cardView(for: id) else { return }
         reorderID = id
+        reorderHomes = layoutBoxes()
         reorderGrabOffset = point.x - dragged.frame.midX
         updateReorder(id: id, at: point, allowsMerge: allowsMerge)
     }
 
     func updateReorder(id: ShelfItem.ID, at point: NSPoint, allowsMerge: Bool = false) {
         guard reorderID == id, let dragged = cardView(for: id) else { return }
-        let center = clampedCenter(point.x - reorderGrabOffset)
         let size = dragged.frame.size
+        let desired = clampedCenter(point.x - reorderGrabOffset)
+        let y = CardMetrics.cardY(for: bounds.height, cardHeight: size.height)
+
+        if allowsMerge {
+            dragged.frame = NSRect(x: desired - size.width / 2, y: y, width: size.width, height: size.height)
+            for item in store.visibleItems where item.id != id {
+                cardView(for: item.id)?.frame = frame(for: item, center: storedCenter(for: item))
+            }
+            addSubview(dragged)
+            updateMergeTarget(id, draggedFrame: dragged.frame)
+            return
+        }
+
+        let boxes = reorderHomes.map { box in
+            box.id == id
+                ? CardLayoutEngine.Box(id: box.id, width: size.width, center: desired)
+                : box
+        }
+        let layout = CardLayoutEngine.dragging(
+            boxes,
+            activeID: id,
+            activeCenter: desired,
+            within: closedLayoutRange,
+            gap: layoutGap
+        )
         dragged.frame = NSRect(
-            x: center - size.width / 2,
-            y: CardMetrics.cardY(for: bounds.height, cardHeight: size.height),
+            x: layout.activeCenter - size.width / 2,
+            y: y,
             width: size.width,
             height: size.height
         )
         addSubview(dragged)
-        updateMergeTarget(allowsMerge ? id : nil, draggedCenter: center)
+        for item in store.visibleItems where item.id != id {
+            guard let center = layout.positions[item.id] else { continue }
+            cardView(for: item.id)?.frame = frame(for: item, center: center)
+        }
+        updateMergeTarget(nil, draggedFrame: dragged.frame)
     }
 
     func finishReorder(id: ShelfItem.ID, merge: Bool = false) {
-        guard reorderID == id, let dragged = cardView(for: id) else { return }
-        let position = normalizedPosition(for: dragged.frame.midX)
-        let target = merge ? store.visibleItems
-            .filter { $0.id != id }
-            .map { ($0, abs(frameForItem($0, index: 0, count: 1).midX - dragged.frame.midX)) }
-            .filter { $0.1 <= 28 }
-            .min { $0.1 < $1.1 } : nil
+        guard reorderID == id else { return }
+        let target = merge ? mergeTargetID : nil
         reorderID = nil
         reorderGrabOffset = 0
+        reorderHomes = []
         clearMergeAppearance()
+
         if let target {
-            store.mergeItem(id: id, onto: target.0.id)
-        } else {
-            store.moveItem(id: id, toNormalizedX: position, notify: false)
+            store.mergeItem(id: id, onto: target)
+            return
         }
+
+        let centers = CardLayoutEngine.settled(currentBoxes(), within: closedLayoutRange, gap: layoutGap)
+        applyCenters(centers, animated: true, persist: true)
     }
 
     func cancelReorder() {
+        let activeID = reorderID
         reorderID = nil
         reorderGrabOffset = 0
+        reorderHomes = []
         clearMergeAppearance()
-        let items = store.visibleItems
-        for (index, item) in items.enumerated() {
-            cardView(for: item.id)?.animator().frame = frameForItem(item, index: index, count: items.count)
+        if let activeID,
+           let item = store.item(id: activeID),
+           let card = cardView(for: activeID) {
+            card.frame = frame(for: item, center: storedCenter(for: item))
         }
+        settleLayout(animated: false, persist: false)
     }
 
-    private func updateMergeTarget(_ sourceID: ShelfItem.ID?, draggedCenter: CGFloat) {
-        let target = sourceID.flatMap { id in
-            store.visibleItems
-                .filter { $0.id != id }
-                .map { ($0, abs(frameForItem($0, index: 0, count: 1).midX - draggedCenter)) }
-                .filter { $0.1 <= 36 }
-                .min { $0.1 < $1.1 }?.0
+    private func updateMergeTarget(_ sourceID: ShelfItem.ID?, draggedFrame: NSRect?) {
+        var target: ShelfItem?
+        if let sourceID, let draggedFrame {
+            let point = NSPoint(x: draggedFrame.midX, y: draggedFrame.midY)
+            target = store.visibleItems.first { item in
+                guard item.id != sourceID, let card = cardView(for: item.id) else { return false }
+                return card.frame.insetBy(dx: -8, dy: -8).contains(point)
+            }
         }
         mergeTargetID = target?.id
         for case let card as ShelfCardView in subviews {
@@ -146,12 +181,18 @@ final class CardContainerView: NSView {
 
     private func clearMergeAppearance() {
         mergeTargetID = nil
-        updateMergeTarget(nil, draggedCenter: 0)
+        updateMergeTarget(nil, draggedFrame: nil)
     }
+
+    private let layoutGap = DesignTokens.Spacing.cardGap
 
     private var layoutRange: (minimum: CGFloat, maximum: CGFloat) {
         let minimum = CardMetrics.edgeMargin
         return (minimum, max(minimum, bounds.width - CardMetrics.edgeMargin))
+    }
+
+    private var closedLayoutRange: ClosedRange<CGFloat> {
+        layoutRange.minimum...layoutRange.maximum
     }
 
     private func clampedCenter(_ x: CGFloat) -> CGFloat {
@@ -164,14 +205,15 @@ final class CardContainerView: NSView {
         return Double((clampedCenter(x) - range.minimum) / (range.maximum - range.minimum))
     }
 
-    private func frameForItem(_ item: ShelfItem, index: Int, count: Int) -> NSRect {
+    private func storedCenter(for item: ShelfItem) -> CGFloat {
         let range = layoutRange
-        let center: CGFloat
-        if let position = item.normalizedX {
-            center = range.minimum + CGFloat(position) * (range.maximum - range.minimum)
-        } else {
-            center = range.minimum + 0.5 * (range.maximum - range.minimum)
+        guard let position = item.normalizedX else {
+            return range.minimum + 0.5 * (range.maximum - range.minimum)
         }
+        return range.minimum + CGFloat(position) * (range.maximum - range.minimum)
+    }
+
+    private func frame(for item: ShelfItem, center: CGFloat) -> NSRect {
         let size = CardMetrics.size(for: item)
         return NSRect(
             x: center - size.width / 2,
@@ -179,6 +221,86 @@ final class CardContainerView: NSView {
             width: size.width,
             height: size.height
         )
+    }
+
+    private func frameForItem(_ item: ShelfItem) -> NSRect {
+        frame(for: item, center: storedCenter(for: item))
+    }
+
+    private func layoutBoxes() -> [CardLayoutEngine.Box] {
+        store.visibleItems.map { item in
+            CardLayoutEngine.Box(
+                id: item.id,
+                width: CardMetrics.size(for: item).width,
+                center: storedCenter(for: item)
+            )
+        }
+    }
+
+    private func currentBoxes() -> [CardLayoutEngine.Box] {
+        store.visibleItems.compactMap { item in
+            guard let card = cardView(for: item.id) else { return nil }
+            return CardLayoutEngine.Box(
+                id: item.id,
+                width: CardMetrics.size(for: item).width,
+                center: card.frame.midX
+            )
+        }
+    }
+
+    private func requiredCanvasWidth(visibleWidth: CGFloat) -> CGFloat {
+        let boxes = store.visibleItems.map {
+            CardLayoutEngine.Box(id: $0.id, width: CardMetrics.size(for: $0).width, center: 0)
+        }
+        let rowWidth = layoutGap > 0
+            ? CardLayoutEngine.requiredWidth(boxes, gap: layoutGap)
+            : 0
+        return max(visibleWidth, max(CardMetrics.designCanvasWidth, rowWidth + CardMetrics.edgeMargin * 2))
+    }
+
+    private func applyCenters(
+        _ centers: [ShelfItem.ID: CGFloat],
+        animated: Bool,
+        persist: Bool
+    ) {
+        let canAnimate = animated && window != nil
+        let frames = store.visibleItems.compactMap { item -> (ShelfCardView, NSRect)? in
+            guard let center = centers[item.id], let card = cardView(for: item.id) else { return nil }
+            return (card, frame(for: item, center: center))
+        }
+        guard !frames.isEmpty else { return }
+
+        if canAnimate {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.18
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                for (card, target) in frames {
+                    card.animator().frame = target
+                }
+            }
+        } else {
+            for (card, target) in frames {
+                card.frame = target
+            }
+        }
+
+        guard persist else { return }
+        var positions: [ShelfItem.ID: Double] = [:]
+        for item in store.visibleItems {
+            guard let center = centers[item.id] else { continue }
+            let normalized = normalizedPosition(for: center)
+            if let current = item.normalizedX, abs(normalized - current) < 0.0005 { continue }
+            positions[item.id] = normalized
+        }
+        if !positions.isEmpty {
+            store.setNormalizedPositions(positions)
+        }
+    }
+
+    private func settleLayout(animated: Bool, persist: Bool = true) {
+        guard reorderID == nil else { return }
+        let centers = CardLayoutEngine.settled(layoutBoxes(), within: closedLayoutRange, gap: layoutGap)
+        applyCenters(centers, animated: animated, persist: persist)
     }
 
     private func cardView(for id: ShelfItem.ID) -> ShelfCardView? {
@@ -200,7 +322,7 @@ final class CardContainerView: NSView {
     func updateViewport() {
         let items = store.visibleItems
         let visibleWidth = superview?.bounds.width ?? 900
-        let requiredWidth = max(visibleWidth, 2400)
+        let requiredWidth = requiredCanvasWidth(visibleWidth: visibleWidth)
         let requiredHeight = contentRequiredHeight
         let sizeChanged = abs(frame.width - requiredWidth) > 0.5 || abs(frame.height - requiredHeight) > 0.5
         if sizeChanged {
@@ -214,8 +336,11 @@ final class CardContainerView: NSView {
         }
         syncPanelHeightIfNeeded()
 
-        for (index, item) in items.enumerated() {
-            cardView(for: item.id)?.frame = frameForItem(item, index: index, count: items.count)
+        for item in items where reorderID != item.id {
+            cardView(for: item.id)?.frame = frameForItem(item)
+        }
+        if reorderID == nil {
+            settleLayout(animated: false, persist: false)
         }
         hintLabel?.frame.origin.x = bounds.midX - 170
         if sizeChanged { needsDisplay = true }
@@ -281,6 +406,7 @@ final class CardContainerView: NSView {
         }
         if let activeID = reorderID, !itemIDs.contains(activeID) {
             reorderID = nil
+            reorderHomes = []
         }
         if let selectedID, !itemIDs.contains(selectedID) {
             self.selectedID = nil
@@ -290,11 +416,11 @@ final class CardContainerView: NSView {
         hintLabel = nil
 
         let visibleWidth = superview?.bounds.width ?? 900
-        let requiredWidth = max(visibleWidth, 2400)
+        let requiredWidth = requiredCanvasWidth(visibleWidth: visibleWidth)
         frame = NSRect(x: 0, y: 0, width: requiredWidth, height: contentRequiredHeight)
         syncPanelHeightIfNeeded()
 
-        for (index, item) in items.enumerated() {
+        for item in items {
             let card: ShelfCardView
             if let existingCard = existing[item.id] {
                 card = existingCard
@@ -304,8 +430,12 @@ final class CardContainerView: NSView {
                 containerAdd(card)
             }
             if reorderID != item.id {
-                card.frame = frameForItem(item, index: index, count: items.count)
+                card.frame = frameForItem(item)
             }
+        }
+
+        if reorderID == nil {
+            settleLayout(animated: false, persist: addedItem != nil)
         }
 
         if items.isEmpty {
