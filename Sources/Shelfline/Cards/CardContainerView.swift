@@ -9,8 +9,6 @@ final class CardContainerView: NSView {
     private var isReceivingDrag = false
     private var reorderID: ShelfItem.ID?
     private var reorderGrabOffset: CGFloat = 0
-    /// 拖拽开始时各卡的中心，作为“原位”：邻卡被推开后能随拖拽卡远离而弹回。
-    private var reorderHomes: [CardLayoutEngine.Box] = []
     private var mergeTargetID: ShelfItem.ID?
     private var hintLabel: NSTextField?
     private var hasLoadedCards = false
@@ -84,8 +82,8 @@ final class CardContainerView: NSView {
     func beginReorder(id: ShelfItem.ID, at point: NSPoint, allowsMerge: Bool = false) {
         guard let dragged = cardView(for: id) else { return }
         reorderID = id
-        reorderHomes = layoutBoxes()
         reorderGrabOffset = point.x - dragged.frame.midX
+        dragged.setDraggingLift(true)
         updateReorder(id: id, at: point, allowsMerge: allowsMerge)
     }
 
@@ -95,68 +93,44 @@ final class CardContainerView: NSView {
         let desired = clampedCenter(point.x - reorderGrabOffset)
         let y = CardMetrics.cardY(for: bounds.height, cardHeight: size.height)
 
-        if allowsMerge {
-            dragged.frame = NSRect(x: desired - size.width / 2, y: y, width: size.width, height: size.height)
-            for item in store.visibleItems where item.id != id {
-                cardView(for: item.id)?.frame = frame(for: item, center: storedCenter(for: item))
-            }
-            addSubview(dragged)
-            updateMergeTarget(id, draggedFrame: dragged.frame)
-            return
-        }
-
-        let boxes = reorderHomes.map { box in
-            box.id == id
-                ? CardLayoutEngine.Box(id: box.id, width: size.width, center: desired)
-                : box
-        }
-        let layout = CardLayoutEngine.dragging(
-            boxes,
-            activeID: id,
-            activeCenter: desired,
-            within: closedLayoutRange,
-            gap: layoutGap
-        )
-        dragged.frame = NSRect(
-            x: layout.activeCenter - size.width / 2,
-            y: y,
-            width: size.width,
-            height: size.height
-        )
+        dragged.frame = NSRect(x: desired - size.width / 2, y: y, width: size.width, height: size.height)
         addSubview(dragged)
-        for item in store.visibleItems where item.id != id {
-            guard let center = layout.positions[item.id] else { continue }
-            cardView(for: item.id)?.frame = frame(for: item, center: center)
-        }
-        updateMergeTarget(nil, draggedFrame: dragged.frame)
+        updateMergeTarget(allowsMerge ? id : nil, draggedFrame: dragged.frame)
     }
 
     func finishReorder(id: ShelfItem.ID, merge: Bool = false) {
-        guard reorderID == id else { return }
+        guard reorderID == id, let dragged = cardView(for: id) else { return }
         let target = merge ? mergeTargetID : nil
+        let dropCenter = dragged.frame.midX
         reorderID = nil
         reorderGrabOffset = 0
-        reorderHomes = []
         clearMergeAppearance()
+        dragged.setDraggingLift(false)
 
         if let target {
             store.mergeItem(id: id, onto: target)
             return
         }
 
-        let centers = CardLayoutEngine.settled(currentBoxes(), within: closedLayoutRange, gap: layoutGap)
-        applyCenters(centers, animated: true, persist: true)
+        let layout = CardLayoutEngine.dragging(
+            currentBoxes(),
+            activeID: id,
+            activeCenter: dropCenter,
+            within: closedLayoutRange,
+            gap: layoutGap
+        )
+        applyCenters(layout.positions, animated: true, persist: true)
     }
 
     func cancelReorder() {
         let activeID = reorderID
         reorderID = nil
         reorderGrabOffset = 0
-        reorderHomes = []
         clearMergeAppearance()
         if let activeID,
            let item = store.item(id: activeID),
            let card = cardView(for: activeID) {
+            card.setDraggingLift(false)
             card.frame = frame(for: item, center: storedCenter(for: item))
         }
         settleLayout(animated: false, persist: false)
@@ -406,7 +380,6 @@ final class CardContainerView: NSView {
         }
         if let activeID = reorderID, !itemIDs.contains(activeID) {
             reorderID = nil
-            reorderHomes = []
         }
         if let selectedID, !itemIDs.contains(selectedID) {
             self.selectedID = nil

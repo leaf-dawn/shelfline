@@ -307,7 +307,7 @@ final class CardContainerViewTests: XCTestCase {
         assertNoOverlap(in: container, minimumGap: DesignTokens.Spacing.cardGap)
     }
 
-    func testDraggingCardPushesNeighbourAside() {
+    func testDraggingCardLeavesNeighboursStill() {
         let (store, container, _) = makeContainer()
         let first = store.addNote(text: "左")
         let second = store.addNote(text: "右")
@@ -317,13 +317,12 @@ final class CardContainerViewTests: XCTestCase {
         let originalRightMidX = right.frame.midX
 
         container.beginReorder(id: first.id, at: NSPoint(x: left.frame.midX, y: 100))
-        container.updateReorder(id: first.id, at: NSPoint(x: originalRightMidX - 90, y: 100))
+        container.updateReorder(id: first.id, at: NSPoint(x: originalRightMidX - 60, y: 100))
 
-        XCTAssertGreaterThan(right.frame.midX, originalRightMidX, "拖拽中的卡片应推开右侧邻居")
-        assertNoOverlap(in: container, minimumGap: DesignTokens.Spacing.cardGap)
+        XCTAssertEqual(right.frame.midX, originalRightMidX, accuracy: 0.5, "拖拽过程中邻卡不应跟着移动")
     }
 
-    func testDraggingBackLetsPushedNeighbourSpringHome() {
+    func testDroppingCardMakesRoomOnceWithoutOverlap() {
         let (store, container, _) = makeContainer()
         let first = store.addNote(text: "左")
         let second = store.addNote(text: "右")
@@ -331,14 +330,16 @@ final class CardContainerViewTests: XCTestCase {
         let left = cardView(for: first.id, in: container)
         let right = cardView(for: second.id, in: container)
         let originalRightMidX = right.frame.midX
-        let originalLeftMidX = left.frame.midX
+        let dropCenter = originalRightMidX - 60
 
         container.beginReorder(id: first.id, at: NSPoint(x: left.frame.midX, y: 100))
-        container.updateReorder(id: first.id, at: NSPoint(x: originalLeftMidX + 120, y: 100))
-        XCTAssertGreaterThan(right.frame.midX, originalRightMidX, "推近时应推开邻居")
+        container.updateReorder(id: first.id, at: NSPoint(x: dropCenter, y: 100))
+        XCTAssertEqual(right.frame.midX, originalRightMidX, accuracy: 0.5, "松手前邻卡保持不动")
 
-        container.updateReorder(id: first.id, at: NSPoint(x: originalLeftMidX, y: 100))
-        XCTAssertEqual(right.frame.midX, originalRightMidX, accuracy: 0.5, "拖回原位后邻居应弹回")
+        container.finishReorder(id: first.id)
+
+        XCTAssertEqual(left.frame.midX, dropCenter, accuracy: 0.5, "被拖的卡片应停在松手位置")
+        XCTAssertGreaterThan(right.frame.midX, originalRightMidX, "松手后邻卡一次性让开")
         assertNoOverlap(in: container, minimumGap: DesignTokens.Spacing.cardGap)
     }
 

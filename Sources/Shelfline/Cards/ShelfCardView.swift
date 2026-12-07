@@ -689,6 +689,16 @@ final class ShelfCardView: NSView, NSDraggingSource {
         true
     }
 
+    /// 拖拽时轻微抬升卡片，让“正在移动的是这一张”一眼可见。
+    func setDraggingLift(_ lifted: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.shadowOpacity = lifted ? 0.3 : 0.18
+        layer?.shadowRadius = lifted ? 20 : 12
+        layer?.shadowOffset = CGSize(width: 0, height: lifted ? -12 : -6)
+        CATransaction.commit()
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard !isEditingNote, !isFilteredOut else { return }
         mouseDownPoint = convert(event.locationInWindow, from: nil)
