@@ -88,13 +88,23 @@ final class TodoCardTests: XCTestCase {
         XCTAssertNil(card.editingTodoIndex)
     }
 
-    func testOverflowShowsSummaryRow() {
+    func testTodoCardGrowsWithItems() {
         let (store, container) = makeContainer()
         let todo = store.addTodo(todos: (0..<5).map { TodoItem(text: "任务 \($0)") })
         container.reloadCards()
         let card = cardView(for: todo.id, in: container)
 
-        XCTAssertTrue(card.hasOverflowTodoRow, "超过上限时应显示汇总行")
+        XCTAssertGreaterThan(card.frame.height, CardMetrics.height)
+        XCTAssertEqual(card.frame.height, CardMetrics.todoHeight(for: 5), accuracy: 0.001)
+    }
+
+    func testTodoCardHeightStopsAtMaximum() {
+        let (store, container) = makeContainer()
+        let todo = store.addTodo(todos: (0..<20).map { TodoItem(text: "任务 \($0)") })
+        container.reloadCards()
+        let card = cardView(for: todo.id, in: container)
+
+        XCTAssertEqual(card.frame.height, CardMetrics.todoMaxHeight, accuracy: 0.001)
     }
 
     func testCardsNoLongerHaveCopyButton() {
@@ -152,7 +162,7 @@ final class TodoCardTests: XCTestCase {
         XCTAssertNotNil(card.todoEditField)
     }
 
-    func testEnterDoesNotExceedVisibleRowLimit() {
+    func testEnterKeepsInsertingPastVisibleRowLimit() {
         let (store, container) = makeContainer()
         let todo = store.addTodo(todos: (0..<3).map { TodoItem(text: "任务 \($0)") })
         container.reloadCards()
@@ -162,8 +172,8 @@ final class TodoCardTests: XCTestCase {
         card.todoEditField?.stringValue = "任务 2"
         card.commitTodoEdit(insertNext: true)
 
-        XCTAssertEqual(store.item(id: todo.id)?.todos?.count, 3)
-        XCTAssertNil(card.editingTodoIndex)
+        XCTAssertEqual(store.item(id: todo.id)?.todos?.count, 4)
+        XCTAssertEqual(card.editingTodoIndex, 3)
     }
 
     func testMovingTodoRowReordersStore() {

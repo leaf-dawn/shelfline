@@ -24,6 +24,9 @@ final class ShelfCardView: NSView, NSDraggingSource {
     private var isCancellingTodoEdit = false
     private let todoProgressView = TodoProgressView()
     private let todoProgressLabel = PassiveLabel(labelWithString: "")
+    private let todoListView = NSView()
+    private let todoScrollIndicator = TodoScrollIndicatorView()
+    private var todoScrollOffset: CGFloat = 0
     private let applicationStatusLabel = PassiveLabel(labelWithString: "")
     private let linkURLLabel = PassiveLabel(labelWithString: "")
     private var recentRows: [RecentFileRowView] = []
@@ -45,12 +48,6 @@ final class ShelfCardView: NSView, NSDraggingSource {
         }
     }
 
-    var hasOverflowTodoRow: Bool {
-        todoRows.contains { row in
-            if case .overflow = row.role { return true }
-            return false
-        }
-    }
     private var trackingArea: NSTrackingArea?
     private var renderedKind: ShelfItemKind
     private var renderedPath: String?
@@ -283,6 +280,19 @@ final class ShelfCardView: NSView, NSDraggingSource {
         addSubview(paperclipView)
 
         if item.kind == .todo {
+            todoListView.wantsLayer = true
+            todoListView.layer?.masksToBounds = true
+            addSubview(todoListView)
+            todoScrollIndicator.isHidden = true
+            todoScrollIndicator.onDrag = { [weak self] delta in
+                guard let self else { return }
+                let listHeight = self.todoListView.frame.height
+                let indicatorHeight = max(1, self.todoScrollIndicator.frame.height)
+                let maximum = self.maxTodoScrollOffset
+                guard maximum > 0, listHeight > indicatorHeight else { return }
+                self.setTodoScrollOffset(self.todoScrollOffset - delta * (maximum / (listHeight - indicatorHeight)))
+            }
+            addSubview(todoScrollIndicator)
             todoProgressView.frame = NSRect(x: 12, y: 132, width: 22, height: 22)
             addSubview(todoProgressView)
             todoProgressLabel.frame = NSRect(x: 38, y: 137, width: 56, height: 15)
@@ -392,6 +402,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         layoutNoteText()
+        layoutTodoGeometry()
     }
 
     private func updateStackControls() {
@@ -868,8 +879,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
 
     // MARK: - Todo rows
 
-    private static let todoRowHeight: CGFloat = 26
-    private static let maxVisibleTodoRows = 3
+    private static let todoRowHeight = CardMetrics.todoRowHeight
 
     func toggleTodo(at index: Int) {
         guard var todos = store.item(id: itemID)?.todos, todos.indices.contains(index) else { return }
@@ -897,8 +907,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     func addTodoRow() {
-        guard var todos = store.item(id: itemID)?.todos,
-              todos.count < ShelfCardView.maxVisibleTodoRows else { return }
+        guard var todos = store.item(id: itemID)?.todos else { return }
         todos.append(TodoItem(text: ""))
         store.updateTodos(id: itemID, todos: todos)
         configureTodoRows()
@@ -910,14 +919,13 @@ final class ShelfCardView: NSView, NSDraggingSource {
         if editingTodoIndex != nil {
             commitTodoEdit()
         }
-        for row in todoRows where row.frame.contains(point) {
+        let listPoint = todoListView.convert(point, from: self)
+        for row in todoRows where row.frame.contains(listPoint) {
             switch row.role {
             case .todo(let index):
                 beginTodoEdit(at: index)
             case .addNew:
                 addTodoRow()
-            case .overflow:
-                actions.editTodo()
             }
             return true
         }
@@ -925,8 +933,9 @@ final class ShelfCardView: NSView, NSDraggingSource {
     }
 
     private func todoIndex(at point: NSPoint) -> Int? {
+        let listPoint = todoListView.convert(point, from: self)
         for row in todoRows {
-            if case .todo(let index) = row.role, row.frame.contains(point) {
+            if case .todo(let index) = row.role, row.frame.contains(listPoint) {
                 return index
             }
         }
@@ -935,11 +944,18 @@ final class ShelfCardView: NSView, NSDraggingSource {
 
     private func updateTodoRowDrag(to point: NSPoint) {
         guard let source = todoDragIndex, var order = todoDragOrder else { return }
+        let listPoint = todoListView.convert(point, from: self)
+        let listHeight = todoListView.frame.height
+        if listPoint.y < 18 {
+            setTodoScrollOffset(todoScrollOffset - 6)
+        } else if listPoint.y > listHeight - 18 {
+            setTodoScrollOffset(todoScrollOffset + 6)
+        }
         var target = source
         var bestDistance = CGFloat.greatestFiniteMagnitude
         for row in todoRows {
             guard case .todo(let index) = row.role else { continue }
-            let distance = abs(row.frame.midY - point.y)
+            let distance = abs(row.frame.midY - listPoint.y)
             if distance < bestDistance {
                 bestDistance = distance
                 target = index
@@ -959,6 +975,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
               let todos = item.todos,
               todos.indices.contains(index),
               let row = todoRows.first(where: { $0.role == .todo(index: index) }) else { return }
+        scrollTodoRowIntoView(index: index)
         editingTodoIndex = index
         isCancellingTodoEdit = false
         let field = NSTextField(frame: NSRect(x: 24, y: 3, width: row.bounds.width - 56, height: 20))
@@ -1009,7 +1026,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
                 todos.remove(at: index)
             } else {
                 todos[index].text = text
-                if insertNext, todos.count < ShelfCardView.maxVisibleTodoRows {
+                if insertNext {
                     todos.insert(TodoItem(text: ""), at: index + 1)
                     nextIndex = index + 1
                 }
@@ -1039,36 +1056,114 @@ final class ShelfCardView: NSView, NSDraggingSource {
         todoRows = []
         let todos = todoDragOrder ?? store.item(id: itemID)?.todos ?? []
         let tint = AppearanceController.shared.bodyTextColor(for: .todo)
-        let rowWidth = bounds.width - 28
-        var rowTop = bounds.height - 46
-        let overflowCount = max(0, todos.count - ShelfCardView.maxVisibleTodoRows)
-        let visibleCount = overflowCount > 0 ? ShelfCardView.maxVisibleTodoRows - 1 : todos.count
+        let rowWidth = max(0, bounds.width - 28)
 
         updateTodoProgress(todos: todos, tint: tint)
 
-        for index in 0..<visibleCount {
+        for index in todos.indices {
             let row = TodoRowView(role: .todo(index: index), todo: todos[index], width: rowWidth, tint: tint)
-            row.frame = NSRect(x: 14, y: rowTop - ShelfCardView.todoRowHeight, width: rowWidth, height: ShelfCardView.todoRowHeight)
             row.onToggle = { [weak self] in self?.toggleTodo(at: index) }
             row.onDelete = { [weak self] in self?.removeTodo(at: index) }
             row.onSetDue = { [weak self] date in self?.setTodoDue(at: index, date: date) }
-            addSubview(row)
-            todoRows.append(row)
-            rowTop -= ShelfCardView.todoRowHeight
-        }
-        if overflowCount > 0 {
-            let row = TodoRowView(role: .overflow(count: overflowCount), todo: nil, width: rowWidth, tint: tint)
-            row.frame = NSRect(x: 14, y: rowTop - ShelfCardView.todoRowHeight, width: rowWidth, height: ShelfCardView.todoRowHeight)
-            addSubview(row)
-            todoRows.append(row)
-            rowTop -= ShelfCardView.todoRowHeight
-        }
-        if todos.count < ShelfCardView.maxVisibleTodoRows {
-            let row = TodoRowView(role: .addNew, todo: nil, width: rowWidth, tint: tint)
-            row.frame = NSRect(x: 14, y: rowTop - ShelfCardView.todoRowHeight, width: rowWidth, height: ShelfCardView.todoRowHeight)
-            addSubview(row)
+            todoListView.addSubview(row)
             todoRows.append(row)
         }
+        let addRow = TodoRowView(role: .addNew, todo: nil, width: rowWidth, tint: tint)
+        todoListView.addSubview(addRow)
+        todoRows.append(addRow)
+
+        layoutTodoGeometry()
+    }
+
+    // MARK: - Todo scrolling layout
+
+    private var todoContentHeight: CGFloat {
+        CGFloat(todoRows.count) * CardMetrics.todoRowHeight
+    }
+
+    private var maxTodoScrollOffset: CGFloat {
+        max(0, todoContentHeight - todoListView.frame.height)
+    }
+
+    private func layoutTodoGeometry() {
+        guard renderedKind == .todo else { return }
+        todoListView.frame = NSRect(
+            x: 8,
+            y: CardMetrics.todoBottomInset,
+            width: max(0, bounds.width - 16),
+            height: max(0, bounds.height - CardMetrics.todoHeaderHeight - CardMetrics.todoBottomInset)
+        )
+        todoProgressView.frame = NSRect(x: 12, y: bounds.height - 34, width: 22, height: 22)
+        todoProgressLabel.frame = NSRect(x: 38, y: bounds.height - 29, width: 56, height: 15)
+        pinIndicator.frame = NSRect(x: bounds.width - 18, y: bounds.height - 27, width: 8, height: 8)
+        paperclipView.frame = CardMetrics.paperclipFrame(for: bounds.size)
+        todoScrollOffset = min(todoScrollOffset, maxTodoScrollOffset)
+        layoutTodoRows()
+    }
+
+    private func layoutTodoRows() {
+        let listHeight = todoListView.frame.height
+        let rowWidth = max(0, todoListView.frame.width - 12)
+        for (rank, row) in todoRows.enumerated() {
+            row.frame = NSRect(
+                x: 6,
+                y: listHeight - CGFloat(rank + 1) * CardMetrics.todoRowHeight + todoScrollOffset,
+                width: rowWidth,
+                height: CardMetrics.todoRowHeight
+            )
+        }
+        updateTodoScrollIndicator()
+    }
+
+    private func setTodoScrollOffset(_ value: CGFloat) {
+        let clamped = min(maxTodoScrollOffset, max(0, value))
+        guard abs(clamped - todoScrollOffset) > 0.01 else { return }
+        todoScrollOffset = clamped
+        layoutTodoRows()
+    }
+
+    private func scrollTodoRowIntoView(index: Int) {
+        guard let rank = todoRows.firstIndex(where: { $0.role == .todo(index: index) }) else { return }
+        let top = CGFloat(rank) * CardMetrics.todoRowHeight
+        let bottom = top + CardMetrics.todoRowHeight
+        var offset = todoScrollOffset
+        if top < offset { offset = top }
+        if bottom > offset + todoListView.frame.height { offset = bottom - todoListView.frame.height }
+        setTodoScrollOffset(offset)
+    }
+
+    private func updateTodoScrollIndicator() {
+        let maximum = maxTodoScrollOffset
+        guard maximum > 0.5 else {
+            todoScrollIndicator.isHidden = true
+            return
+        }
+        let listHeight = todoListView.frame.height
+        let height = max(28, listHeight * listHeight / max(todoContentHeight, 1))
+        let progress = todoScrollOffset / maximum
+        todoScrollIndicator.isHidden = false
+        todoScrollIndicator.tint = AppearanceController.shared.bodyTextColor(for: .todo)
+        todoScrollIndicator.frame = NSRect(
+            x: bounds.width - 9,
+            y: todoListView.frame.maxY - height - (listHeight - height) * progress,
+            width: 4,
+            height: height
+        )
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard renderedKind == .todo, !isFilteredOut, editingTodoIndex == nil else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        guard todoListView.frame.contains(point), maxTodoScrollOffset > 0.5 else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 12
+        guard abs(delta) > 0.01 else { return }
+        setTodoScrollOffset(todoScrollOffset - delta)
     }
 
     private func updateTodoProgress(todos: [TodoItem], tint: NSColor) {
@@ -1355,7 +1450,6 @@ private final class TodoRowView: NSView {
     enum Role: Equatable {
         case todo(index: Int)
         case addNew
-        case overflow(count: Int)
     }
 
     let role: Role
@@ -1414,12 +1508,6 @@ private final class TodoRowView: NSView {
             label.frame = NSRect(x: 6, y: 3, width: width - 12, height: 20)
             label.stringValue = "＋ 添加待办"
             label.font = .systemFont(ofSize: 13)
-            label.textColor = tint.withAlphaComponent(0.45)
-            addSubview(label)
-        case .overflow(let count):
-            label.frame = NSRect(x: 6, y: 3, width: width - 12, height: 20)
-            label.stringValue = "还有 \(count) 项 · 点击查看全部"
-            label.font = .systemFont(ofSize: 12)
             label.textColor = tint.withAlphaComponent(0.45)
             addSubview(label)
         }
@@ -1548,6 +1636,64 @@ private final class TodoRowView: NSView {
             .foregroundColor: tint,
             .font: font
         ])
+    }
+}
+
+private final class TodoScrollIndicatorView: NSView {
+    var tint: NSColor = .secondaryLabelColor {
+        didSet { needsDisplay = true }
+    }
+    var onDrag: ((CGFloat) -> Void)?
+    private var lastWindowY: CGFloat = 0
+    private var isHighlighted = false {
+        didSet { needsDisplay = true }
+    }
+    private var trackingArea: NSTrackingArea?
+
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(
+            roundedRect: bounds.insetBy(dx: 0.5, dy: 0),
+            xRadius: bounds.width / 2,
+            yRadius: bounds.width / 2
+        )
+        tint.withAlphaComponent(isHighlighted ? 0.55 : 0.28).setFill()
+        path.fill()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways],
+            owner: self,
+            userInfo: nil
+        )
+        trackingArea = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHighlighted = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHighlighted = false
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        lastWindowY = event.locationInWindow.y
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let y = event.locationInWindow.y
+        let delta = y - lastWindowY
+        lastWindowY = y
+        onDrag?(delta)
     }
 }
 

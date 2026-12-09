@@ -68,6 +68,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ])
             store.updateMetadata(id: note.id, group: "灵感", tags: ["工作", "想法"])
             store.updateMetadata(id: todo.id, group: "个人", tags: ["今日"])
+            if CommandLine.arguments.contains("--exercise-many-todos") {
+                var items = todo.todos ?? []
+                for index in items.count + 1...16 {
+                    items.append(TodoItem(text: "待办事项 \(index)"))
+                }
+                store.updateTodos(id: todo.id, todos: items)
+            }
             if CommandLine.arguments.contains("--exercise-stack") {
                 let base = store.addNote(text: "叠放底部\n这是另一张纸")
                 store.mergeItem(id: note.id, onto: base.id)

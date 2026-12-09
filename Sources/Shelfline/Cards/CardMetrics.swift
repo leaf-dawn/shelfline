@@ -11,6 +11,10 @@ enum CardMetrics {
     static let noteHeight: CGFloat = 243
     static let noteSize = NSSize(width: wideWidth, height: noteHeight)
     static let todoSize = NSSize(width: wideWidth, height: height)
+    static let todoMaxHeight: CGFloat = 344
+    static let todoHeaderHeight: CGFloat = 46
+    static let todoBottomInset: CGFloat = 10
+    static let todoRowHeight: CGFloat = 26
     static let recentSize = NSSize(width: wideWidth, height: 200)
     static let linkSize = NSSize(width: wideWidth, height: height)
     static let edgeMargin: CGFloat = 116
@@ -42,8 +46,17 @@ enum CardMetrics {
     }
 
     static func size(for item: ShelfItem) -> NSSize {
+        if item.kind == .todo {
+            return NSSize(width: wideWidth, height: todoHeight(for: item.todos?.count ?? 0))
+        }
         guard item.kind == .note else { return size(for: item.kind) }
         return NSSize(width: wideWidth, height: noteHeight(for: item.text ?? ""))
+    }
+
+    /// 待办卡随条目数增高；3 条以内维持默认高度，超出后每条 +26pt，到上限后改为列表内滚动。
+    static func todoHeight(for count: Int) -> CGFloat {
+        let content = todoHeaderHeight + CGFloat(count + 1) * todoRowHeight + todoBottomInset
+        return min(todoMaxHeight, max(height, content))
     }
 
     static func noteHeight(for text: String) -> CGFloat {
