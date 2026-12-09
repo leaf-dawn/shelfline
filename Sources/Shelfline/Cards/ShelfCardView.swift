@@ -127,6 +127,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.maximumNumberOfLines = item.kind == .todo ? 1 : 2
         titleLabel.alignment = .center
+        titleLabel.isHidden = item.kind == .note || item.kind == .todo
         addSubview(titleLabel)
 
         if item.kind == .todo {
@@ -144,7 +145,12 @@ final class ShelfCardView: NSView, NSDraggingSource {
             } else {
                 imageView.isHidden = true
                 excerpt.frame = item.kind == .note
-                    ? NSRect(x: CardMetrics.noteTextInset, y: 62, width: bounds.width - CardMetrics.noteTextInset * 2, height: bounds.height - 124)
+                    ? NSRect(
+                        x: CardMetrics.noteTextInset,
+                        y: CardMetrics.noteTextBottomInset,
+                        width: bounds.width - CardMetrics.noteTextInset * 2,
+                        height: bounds.height - CardMetrics.noteTextTopInset - CardMetrics.noteTextBottomInset
+                    )
                     : NSRect(x: 15, y: 62, width: 120, height: 76)
                 excerpt.font = DesignTokens.Typography.cardBody
                 if item.kind == .note {
@@ -377,7 +383,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
         guard let excerptLabel, renderedKind == .note else { return }
         excerptLabel.frame = NSRect(
             x: CardMetrics.noteTextInset,
-            y: CardMetrics.noteTextTopInset,
+            y: CardMetrics.noteTextBottomInset,
             width: max(0, bounds.width - CardMetrics.noteTextInset * 2),
             height: max(0, bounds.height - CardMetrics.noteTextTopInset - CardMetrics.noteTextBottomInset)
         )
@@ -424,7 +430,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
         guard !isEditingNote else { return }
         toolTip = "\(toolTipText(for: item))\n拖拽移动，Option + 拖拽叠放"
         titleLabel.stringValue = item.title
-        titleLabel.isHidden = item.kind == .todo
+        titleLabel.isHidden = item.kind == .todo || item.kind == .note
         if item.kind == .note {
             excerptLabel?.attributedStringValue = notePreview(for: item)
         } else if item.kind == .recentFiles {
@@ -572,7 +578,11 @@ final class ShelfCardView: NSView, NSDraggingSource {
     override func draw(_ dirtyRect: NSRect) {
         if store.item(id: itemID)?.kind == .note {
             NSColor(calibratedRed: 0.35, green: 0.48, blue: 0.62, alpha: 0.15).setStroke()
-            for y in stride(from: CGFloat(58), through: bounds.height - 58, by: CGFloat(20)) {
+            for y in stride(
+                from: CardMetrics.noteTextBottomInset - 4,
+                through: bounds.height - CardMetrics.noteTextTopInset - 4,
+                by: CGFloat(20)
+            ) {
                 let line = NSBezierPath()
                 line.move(to: NSPoint(x: 18, y: y))
                 line.line(to: NSPoint(x: bounds.width - 18, y: y))
@@ -1147,7 +1157,12 @@ final class ShelfCardView: NSView, NSDraggingSource {
         guard let item = store.item(id: itemID) else { return }
         let appearance = AppearanceController.shared
         let inset: CGFloat = 14
-        let editorFrame = NSRect(x: inset, y: 46, width: bounds.width - inset * 2, height: bounds.height - 104)
+        let editorFrame = NSRect(
+            x: inset,
+            y: 40,
+            width: bounds.width - inset * 2,
+            height: bounds.height - 40 - CardMetrics.noteTextTopInset
+        )
         let bodyColor = appearance.bodyTextColor(for: .note)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 4
@@ -1278,7 +1293,7 @@ final class ShelfCardView: NSView, NSDraggingSource {
         cancelNoteButton = nil
         editHintLabel = nil
 
-        titleLabel.isHidden = false
+        titleLabel.isHidden = renderedKind == .note || renderedKind == .todo
         excerptLabel?.isHidden = false
         isEditingNote = false
         NotificationCenter.default.post(name: .shelflineCardEditingDidEnd, object: itemID.uuidString)

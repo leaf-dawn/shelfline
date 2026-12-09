@@ -27,8 +27,9 @@ enum CardMetrics {
     static let noteMinHeight: CGFloat = noteHeight
     static let noteMaxHeight: CGFloat = 460
     static let noteTextInset: CGFloat = 16
-    static let noteTextTopInset: CGFloat = 62
-    static let noteTextBottomInset: CGFloat = 62
+    /// 顶部留给回形针，底部留给悬停操作条。
+    static let noteTextTopInset: CGFloat = 52
+    static let noteTextBottomInset: CGFloat = 26
 
     static func size(for kind: ShelfItemKind) -> NSSize {
         switch kind {

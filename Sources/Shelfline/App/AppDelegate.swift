@@ -75,6 +75,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             store.addRecentFilesCard()
             store.addLink(url: URL(string: "https://www.apple.com/macos/")!, title: "macOS 新特性")
             store.addFile(url: Bundle.main.bundleURL, kind: .application, origin: .manual)
+            if CommandLine.arguments.contains("--exercise-overflow") {
+                for index in 1...9 {
+                    _ = store.addNote(text: "溢出测试 \(index)\n用来把绳子排满")
+                }
+            }
+            if CommandLine.arguments.contains("--exercise-overflow-end") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    if let last = self.store.visibleItems.last {
+                        line.revealItem(id: last.id)
+                    }
+                }
+            }
             if CommandLine.arguments.contains("--exercise-reorder") {
                 store.moveItem(id: note.id, toNormalizedX: 0.2)
             }
@@ -117,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if showsCalendar { showCalendar() }
             if showsToday { showToday() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                if CommandLine.arguments.contains("--preview-hold") { return }
                 if showsCommandPalette {
                     self.commandPaletteController?.savePreview(to: URL(fileURLWithPath: path))
                 } else if showsToday {

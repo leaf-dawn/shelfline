@@ -3,6 +3,7 @@ import AppKit
 final class CardContainerView: NSView {
     var onAction: ((CardMenuAction) -> Void)?
     var onRequestPanelHeight: ((CGFloat) -> Void)?
+    var onLayoutChanged: (() -> Void)?
 
     private let store: ShelfStore
     private let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "tiff", "bmp", "heic", "webp"]
@@ -24,6 +25,11 @@ final class CardContainerView: NSView {
 
     var selectedItem: ShelfItem? {
         selectedID.flatMap { store.item(id: $0) }
+    }
+
+    /// 当前可见卡片的实际位置，供外层判断是否有卡片落在可视区域之外。
+    var visibleCardFrames: [NSRect] {
+        store.visibleItems.compactMap { cardView(for: $0.id)?.frame }
     }
 
     init(store: ShelfStore) {
@@ -318,6 +324,7 @@ final class CardContainerView: NSView {
         }
         hintLabel?.frame.origin.x = bounds.midX - 170
         if sizeChanged { needsDisplay = true }
+        onLayoutChanged?()
     }
 
     func beginEditing(itemID: ShelfItem.ID) {
@@ -343,6 +350,7 @@ final class CardContainerView: NSView {
             selectItem(id: nil)
         }
         needsDisplay = true
+        onLayoutChanged?()
     }
 
     func selectItem(id: ShelfItem.ID?) {
@@ -486,6 +494,24 @@ final class CardContainerView: NSView {
 
     @objc private func openCalendar() {
         onAction?(.openCalendar)
+    }
+
+    /// 一行卡片放不下时，把普通滚轮的纵向滚动映射成横向滚动。
+    override func scrollWheel(with event: NSEvent) {
+        guard let clip = superview as? NSClipView,
+              let scrollView = enclosingScrollView,
+              frame.width > clip.bounds.width + 0.5,
+              abs(event.scrollingDeltaX) < 0.5,
+              abs(event.scrollingDeltaY) > 0.5 else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let maximum = max(0, frame.width - clip.bounds.width)
+        var origin = clip.bounds.origin
+        origin.x = min(maximum, max(0, origin.x + event.scrollingDeltaY))
+        guard abs(origin.x - clip.bounds.origin.x) > 0.01 else { return }
+        clip.setBoundsOrigin(origin)
+        scrollView.reflectScrolledClipView(clip)
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

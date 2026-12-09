@@ -26,6 +26,9 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
     private var isFiltering = false
     private var isCollapsed = false
     private var observers: [NSObjectProtocol] = []
+    private let overflowBadge = NSButton()
+    private let fadeMask = CAGradientLayer()
+    private var isFadeMaskAttached = false
 
     var isFilteringCards: Bool { isFiltering }
     var selectedCard: ShelfItem? { container.selectedItem }
@@ -53,6 +56,10 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
         scrollView.documentView = container
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        container.wantsLayer = true
+        fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
+        fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
         addSubview(scrollView)
 
         dropZone.frame = NSRect(x: bounds.width - 156, y: bounds.height - 178, width: 132, height: 132)
@@ -82,15 +89,24 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
 
         configureChips()
         configureRopeHandle()
+        configureOverflowBadge()
 
         container.onAction = { [weak self] action in self?.onAction?(action) }
         container.onRequestPanelHeight = { [weak self] height in
             self?.onContentHeightRequest?(height)
         }
+        container.onLayoutChanged = { [weak self] in self?.updateOverflowUI() }
         store.didChange = { [weak self] in
             DispatchQueue.main.async { self?.container.reloadCards() }
         }
         container.reloadCards()
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView,
+            queue: .main
+        ) { [weak self] _ in
+            self?.updateOverflowUI()
+        })
         observers.append(NotificationCenter.default.addObserver(
             forName: .shelflineCardDragDidBegin,
             object: nil,
@@ -146,6 +162,7 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         searchField.isHidden = collapsed || !isFiltering
         chips.forEach { $0.isHidden = collapsed || isFiltering }
         needsLayout = true
+        updateOverflowUI()
     }
 
     // MARK: - Content visibility
@@ -158,6 +175,7 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         scrollView.alphaValue = alpha
         newCardButton.alphaValue = alpha
         searchField.alphaValue = alpha
+        overflowBadge.alphaValue = alpha
         chips.forEach { $0.alphaValue = alpha }
     }
 
@@ -170,6 +188,7 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
             scrollView.animator().alphaValue = alpha
             newCardButton.animator().alphaValue = alpha
             searchField.animator().alphaValue = alpha
+            overflowBadge.animator().alphaValue = alpha
             for chip in chips { chip.animator().alphaValue = alpha }
         }
     }
@@ -280,6 +299,136 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         clip.setBoundsOrigin(origin)
     }
 
+    // MARK: - Overflow affordance
+
+    private func configureOverflowBadge() {
+        overflowBadge.isBordered = false
+        overflowBadge.wantsLayer = true
+        overflowBadge.layer?.cornerRadius = 12
+        overflowBadge.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.12).cgColor
+        overflowBadge.layer?.borderWidth = 1
+        overflowBadge.layer?.borderColor = NSColor.white.withAlphaComponent(0.2).cgColor
+        overflowBadge.isHidden = true
+        overflowBadge.toolTip = "滚动查看后面的卡片"
+        overflowBadge.target = self
+        overflowBadge.action = #selector(scrollToMoreCards)
+        addSubview(overflowBadge)
+    }
+
+    private var currentOverflowState: CardOverflowState.Result {
+        CardOverflowState.evaluate(
+            frames: container.visibleCardFrames,
+            visible: scrollView.contentView.bounds
+        )
+    }
+
+    private func updateOverflowUI() {
+        guard !isCollapsed else {
+            overflowBadge.isHidden = true
+            removeFadeMask()
+            return
+        }
+        let state = currentOverflowState
+        updateOverflowBadge(for: state)
+        updateEdgeFade(for: state, visible: scrollView.contentView.bounds)
+    }
+
+    private func updateOverflowBadge(for state: CardOverflowState.Result) {
+        let title: String?
+        if state.hiddenRight > 0 {
+            title = "还有 \(state.hiddenRight) 张 →"
+        } else if state.hasMoreRight {
+            title = "向右 →"
+        } else if state.hasMoreLeft {
+            title = "← 回到开头"
+        } else {
+            title = nil
+        }
+        guard let title else {
+            overflowBadge.isHidden = true
+            return
+        }
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: DesignTokens.Typography.cardMeta,
+            .foregroundColor: NSColor.white.withAlphaComponent(0.85)
+        ]
+        overflowBadge.attributedTitle = NSAttributedString(string: title, attributes: attributes)
+        let width = ceil((title as NSString).size(withAttributes: attributes).width) + 24
+        overflowBadge.frame = NSRect(
+            x: max(16, bounds.width - 16 - width),
+            y: bounds.height - 32,
+            width: width,
+            height: 24
+        )
+        overflowBadge.isHidden = false
+        overflowBadge.alphaValue = contentAlpha
+    }
+
+    private func updateEdgeFade(for state: CardOverflowState.Result, visible: NSRect) {
+        guard state.isOverflowing, let layer = container.layer else {
+            removeFadeMask()
+            return
+        }
+        let width = max(container.bounds.width, 1)
+        let fadeWidth: CGFloat = 56
+        let fadeStart = min(1, max(0, (visible.minX + fadeWidth) / width))
+        let fadeEnd = min(1, max(fadeStart, (visible.maxX - fadeWidth) / width))
+        let clear = NSColor.clear.cgColor
+        let solid = NSColor.black.cgColor
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fadeMask.frame = container.bounds
+        fadeMask.colors = [
+            state.hasMoreLeft ? clear : solid,
+            solid,
+            solid,
+            state.hasMoreRight ? clear : solid
+        ]
+        fadeMask.locations = [
+            0,
+            NSNumber(value: Double(fadeStart)),
+            NSNumber(value: Double(fadeEnd)),
+            1
+        ]
+        CATransaction.commit()
+
+        if !isFadeMaskAttached {
+            layer.mask = fadeMask
+            isFadeMaskAttached = true
+        }
+    }
+
+    private func removeFadeMask() {
+        guard isFadeMaskAttached else { return }
+        container.layer?.mask = nil
+        isFadeMaskAttached = false
+    }
+
+    @objc private func scrollToMoreCards() {
+        let clip = scrollView.contentView
+        let maximum = max(0, container.frame.width - clip.bounds.width)
+        guard maximum > 0 else { return }
+        let state = currentOverflowState
+        let target: CGFloat
+        if state.hasMoreRight {
+            target = min(maximum, clip.bounds.origin.x + clip.bounds.width * 0.8)
+        } else {
+            target = 0
+        }
+        guard abs(target - clip.bounds.origin.x) > 0.5 else { return }
+        let origin = NSPoint(x: target, y: clip.bounds.origin.y)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.22
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            clip.animator().setBoundsOrigin(origin)
+        } completionHandler: { [weak self] in
+            guard let self else { return }
+            self.scrollView.reflectScrolledClipView(clip)
+            self.updateOverflowUI()
+        }
+    }
+
     // MARK: - Filter chips
 
     var filterChipTitles: [String] { chipDefinitions.map(\.title) }
@@ -363,6 +512,7 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
             height: RopeHandleView.height
         )
         layoutChips()
+        updateOverflowUI()
     }
 }
 
