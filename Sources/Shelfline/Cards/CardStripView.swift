@@ -4,7 +4,8 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
     var onAction: ((CardMenuAction) -> Void)?
     var onContentHeightRequest: ((CGFloat) -> Void)?
     var onRopePullBegin: (() -> Void)?
-    var onRopePullEnd: (() -> Void)?
+    var onRopePullChanged: ((CGFloat) -> Void)?
+    var onRopePullEnd: ((CGFloat) -> Void)?
 
     private let backdrop = StripBackdropView()
     private let scrollView = NSScrollView()
@@ -34,6 +35,7 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
     var selectedCard: ShelfItem? { container.selectedItem }
     var isCollapsedState: Bool { isCollapsed }
     var ropeFrame: NSRect { ropeHandle.frame }
+    private(set) var isRopePulling = false
 
     init(store: ShelfStore) {
         container = CardContainerView(store: store)
@@ -165,6 +167,61 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         updateOverflowUI()
     }
 
+    /// 拖动期间把手柄视图撑满整个面板，好让绳子和抓手跟着鼠标往下走。
+    func setRopePulling(_ pulling: Bool) {
+        guard pulling != isRopePulling else { return }
+        isRopePulling = pulling
+        ropeHandle.pullOffset = 0
+        needsLayout = true
+    }
+
+    func setRopePullOffset(_ offset: CGFloat) {
+        ropeHandle.pullOffset = offset
+    }
+
+    func fadeRopeHandleOut(duration: TimeInterval) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ropeHandle.animator().alphaValue = 0
+        }
+    }
+
+    /// 面板展开时收起绳子；重新收起时再取出来。
+    func setRopeHandleHidden(_ hidden: Bool, animated: Bool) {
+        if hidden {
+            guard animated else {
+                ropeHandle.alphaValue = 0
+                ropeHandle.isHidden = true
+                return
+            }
+            guard !ropeHandle.isHidden, ropeHandle.alphaValue > 0 else {
+                ropeHandle.isHidden = true
+                return
+            }
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.12
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                ropeHandle.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in
+                guard let self, !self.isRopePulling else { return }
+                self.ropeHandle.isHidden = true
+            })
+        } else {
+            ropeHandle.isHidden = false
+            guard animated else {
+                ropeHandle.alphaValue = 1
+                return
+            }
+            ropeHandle.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.14
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                ropeHandle.animator().alphaValue = 1
+            }
+        }
+    }
+
     // MARK: - Content visibility
 
     private(set) var contentAlpha: CGFloat = 1
@@ -195,9 +252,10 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
 
     private func configureRopeHandle() {
         ropeHandle.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
-        ropeHandle.toolTip = "点一下展开或收起卡片"
+        ropeHandle.toolTip = "按住下拉展开 · 轻点切换"
         ropeHandle.onPullBegin = { [weak self] in self?.onRopePullBegin?() }
-        ropeHandle.onPullEnd = { [weak self] in self?.onRopePullEnd?() }
+        ropeHandle.onPullChanged = { [weak self] distance in self?.onRopePullChanged?(distance) }
+        ropeHandle.onPullEnd = { [weak self] distance in self?.onRopePullEnd?(distance) }
         addSubview(ropeHandle)
     }
 
@@ -505,12 +563,14 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         dropZone.frame = NSRect(x: bounds.width - 156, y: bounds.height - 178, width: 132, height: 132)
         newCardButton.frame = NSRect(x: bounds.width - 76, y: bounds.height - 152, width: 52, height: 52)
         searchField.frame = NSRect(x: 16, y: bounds.height - 32, width: 280, height: 24)
-        ropeHandle.frame = NSRect(
-            x: (bounds.width - RopeHandleView.width) / 2,
-            y: bounds.height - RopeHandleView.height,
-            width: RopeHandleView.width,
-            height: RopeHandleView.height
-        )
+        ropeHandle.frame = isRopePulling
+            ? NSRect(x: (bounds.width - RopeHandleView.width) / 2, y: 0, width: RopeHandleView.width, height: bounds.height)
+            : NSRect(
+                x: (bounds.width - RopeHandleView.width) / 2,
+                y: bounds.height - RopeHandleView.height,
+                width: RopeHandleView.width,
+                height: RopeHandleView.height
+            )
         layoutChips()
         updateOverflowUI()
     }

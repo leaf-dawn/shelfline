@@ -57,6 +57,59 @@ final class RopeHandleTests: XCTestCase {
         XCTAssertEqual(expanded.maxY, visible.maxY)
     }
 
+    func testPullClassifiesClicksAndExpansion() {
+        XCTAssertTrue(PullMetrics.isClick(0))
+        XCTAssertTrue(PullMetrics.isClick(2))
+        XCTAssertFalse(PullMetrics.isClick(3))
+
+        XCTAssertFalse(PullMetrics.shouldExpand(51))
+        XCTAssertTrue(PullMetrics.shouldExpand(PullMetrics.expandThreshold))
+    }
+
+    func testRevealAlphaStaysHiddenThenFadesIn() {
+        XCTAssertEqual(PullMetrics.revealAlpha(for: 0), 0)
+        XCTAssertEqual(PullMetrics.revealAlpha(for: PullMetrics.revealStart), 0)
+        XCTAssertLessThan(PullMetrics.revealAlpha(for: 60), 0.5)
+        XCTAssertEqual(PullMetrics.revealAlpha(for: PullMetrics.revealFull), 1)
+        XCTAssertEqual(PullMetrics.revealAlpha(for: 400), 1)
+
+        var previous: CGFloat = -1
+        for distance in stride(from: CGFloat(0), through: PullMetrics.revealFull, by: 10) {
+            let alpha = PullMetrics.revealAlpha(for: distance)
+            XCTAssertGreaterThanOrEqual(alpha, previous)
+            XCTAssertLessThanOrEqual(alpha, 1)
+            previous = alpha
+        }
+    }
+
+    func testPanelHeightTracksPointerThenDamps() {
+        let collapsed: CGFloat = 52
+        let content: CGFloat = 252
+        XCTAssertEqual(PullMetrics.panelHeight(collapsedHeight: collapsed, contentHeight: content, distance: 0), collapsed)
+        XCTAssertEqual(PullMetrics.panelHeight(collapsedHeight: collapsed, contentHeight: content, distance: 80), collapsed + 80)
+
+        let overshoot = PullMetrics.panelHeight(collapsedHeight: collapsed, contentHeight: content, distance: 400)
+        XCTAssertEqual(overshoot, collapsed + 200 + 200 * 0.22, accuracy: 0.001)
+        XCTAssertLessThan(overshoot, collapsed + 400)
+    }
+
+    func testHandleOffsetStopsAtContentHeight() {
+        XCTAssertEqual(PullMetrics.handleOffset(contentHeight: 252, collapsedHeight: 52, distance: 30), 30)
+        XCTAssertEqual(PullMetrics.handleOffset(contentHeight: 252, collapsedHeight: 52, distance: 400), 200)
+    }
+
+    func testDraggingRopeStretchesHandleToPanelHeight() {
+        let strip = CardStripView(store: ShelfStore(preview: true))
+        strip.frame = NSRect(x: 0, y: 0, width: 900, height: 220)
+        strip.setRopePulling(true)
+        strip.layout()
+        XCTAssertEqual(strip.ropeFrame, NSRect(x: (900 - RopeHandleView.width) / 2, y: 0, width: RopeHandleView.width, height: 220))
+
+        strip.setRopePulling(false)
+        strip.layout()
+        XCTAssertEqual(strip.ropeFrame.height, RopeHandleView.height)
+    }
+
     func testContentAlphaCanBeDrivenIndependentlyOfRope() {
         let strip = CardStripView(store: ShelfStore(preview: true))
         strip.setContentAlphaImmediately(0)

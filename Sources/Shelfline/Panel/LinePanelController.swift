@@ -23,6 +23,9 @@ final class LinePanelController: NSObject {
     private var contentHeight = CardMetrics.panelHeight
     private var isEditingCard = false
     private var isPulling = false
+    private var pullStartedVisible = false
+    private var pullOffset: CGFloat = 0
+    private var pullSettleTimer: Timer?
     private let collapsedHeight = RopeHandleView.collapsedHeight
     private let collapsedWidth: CGFloat = 60
     private let undoToast = NSTextField(labelWithString: "")
@@ -54,7 +57,8 @@ final class LinePanelController: NSObject {
             self?.setPanelHeight(height)
         }
         stripView.onRopePullBegin = { [weak self] in self?.beginPull() }
-        stripView.onRopePullEnd = { [weak self] in self?.endPull() }
+        stripView.onRopePullChanged = { [weak self] distance in self?.updatePull(distance: distance) }
+        stripView.onRopePullEnd = { [weak self] distance in self?.endPull(distance: distance) }
         configureUndoToast()
 
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
@@ -147,6 +151,7 @@ final class LinePanelController: NSObject {
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         hideTimer?.invalidate()
+        pullSettleTimer?.invalidate()
         undoToastTimer?.invalidate()
         observers.forEach { NotificationCenter.default.removeObserver($0) }
     }
@@ -167,6 +172,8 @@ final class LinePanelController: NSObject {
         isVisible = false
         currentHeight = collapsedHeight
         stripView.setCollapsed(true)
+        stripView.setRopePulling(false)
+        stripView.setRopeHandleHidden(false, animated: false)
         stripView.setContentAlphaImmediately(0)
         panel.alphaValue = 1
         panel.setFrame(collapsedFrame(in: screenVisibleFrame), display: false)
@@ -180,6 +187,7 @@ final class LinePanelController: NSObject {
         let height = max(contentHeight, collapsedHeight)
         lastHover = Date()
         transitionID += 1
+        stripView.setRopeHandleHidden(true, animated: true)
 
         if isVisible {
             animateHeight(to: height, in: visible)
@@ -208,6 +216,7 @@ final class LinePanelController: NSObject {
         guard isVisible, !isCardDragging, !isEditingCard, !isPulling else { return }
         isVisible = false
         transitionID += 1
+        stripView.setRopeHandleHidden(false, animated: true)
         let completedTransition = transitionID
         stripView.animateContentAlpha(0, duration: 0.12)
         NSAnimationContext.runAnimationGroup({ context in
@@ -227,23 +236,139 @@ final class LinePanelController: NSObject {
 
     private func beginPull() {
         guard !isCardDragging, !isEditingCard else { return }
+        pullSettleTimer?.invalidate()
+        pullSettleTimer = nil
         isPulling = true
+        pullStartedVisible = isVisible
+        pullOffset = 0
         transitionID += 1
         lastHover = Date()
+        stripView.setRopePullOffset(0)
+        stripView.setRopeHandleHidden(false, animated: false)
+        stripView.setRopePulling(true)
+
+        if !isVisible {
+            isVisible = true
+            currentHeight = collapsedHeight
+            stripView.setCollapsed(false)
+            stripView.setContentAlphaImmediately(0)
+            panel.setFrame(expandedFrame(height: collapsedHeight, in: screenVisibleFrame), display: false)
+            panel.orderFrontRegardless()
+            panel.alphaValue = 1
+        }
     }
 
-    /// 拉动一次只切换状态：收起时展开，展开时收回。
-    private func endPull() {
+    private func updatePull(distance: CGFloat) {
+        guard isPulling else { return }
+        lastHover = Date()
+        let targetHeight = max(contentHeight, collapsedHeight)
+        pullOffset = PullMetrics.handleOffset(
+            contentHeight: targetHeight,
+            collapsedHeight: collapsedHeight,
+            distance: distance
+        )
+        let height = PullMetrics.panelHeight(
+            collapsedHeight: collapsedHeight,
+            contentHeight: targetHeight,
+            distance: distance
+        )
+        currentHeight = height
+        panel.setFrame(expandedFrame(height: height, in: screenVisibleFrame), display: true)
+        stripView.setRopePullOffset(pullOffset)
+        stripView.setContentAlphaImmediately(PullMetrics.revealAlpha(for: distance))
+    }
+
+    private func endPull(distance: CGFloat) {
         guard isPulling else { return }
         isPulling = false
         lastHover = Date()
-        toggle()
+
+        if PullMetrics.isClick(distance) {
+            stripView.setRopePulling(false)
+            if pullStartedVisible {
+                hide()
+            } else {
+                resetToCollapsedAfterClick()
+                show()
+            }
+            return
+        }
+        settlePull(expand: PullMetrics.shouldExpand(distance))
+    }
+
+    /// 轻点展开时窗口已经被撑成全宽，先无动画回到收起态，再走正常的展开动画。
+    private func resetToCollapsedAfterClick() {
+        isVisible = false
+        currentHeight = collapsedHeight
+        pullOffset = 0
+        stripView.setContentAlphaImmediately(0)
+        stripView.setCollapsed(true)
+        panel.setFrame(collapsedFrame(in: screenVisibleFrame), display: false)
+    }
+
+    private func settlePull(expand: Bool) {
+        pullSettleTimer?.invalidate()
+        let fromHeight = currentHeight
+        let fromOffset = pullOffset
+        let targetHeight = expand ? max(contentHeight, collapsedHeight) : collapsedHeight
+        let duration = expand ? 0.22 : 0.18
+        if expand {
+            stripView.animateContentAlpha(1, duration: duration)
+            stripView.fadeRopeHandleOut(duration: 0.16)
+        } else {
+            stripView.animateContentAlpha(0, duration: 0.12)
+        }
+
+        let start = Date()
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] timer in
+            guard let self else {
+                timer.invalidate()
+                return
+            }
+            let t = min(1, CGFloat(Date().timeIntervalSince(start) / duration))
+            let eased = 1 - pow(1 - t, 3)
+            let height = fromHeight + (targetHeight - fromHeight) * eased
+            let offset = fromOffset * (1 - eased)
+            self.currentHeight = height
+            self.pullOffset = offset
+            self.panel.setFrame(self.expandedFrame(height: height, in: self.screenVisibleFrame), display: true)
+            self.stripView.setRopePullOffset(offset)
+            if t >= 1 {
+                timer.invalidate()
+                self.pullSettleTimer = nil
+                self.finishPullSettle(expand: expand)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        pullSettleTimer = timer
+    }
+
+    private func finishPullSettle(expand: Bool) {
+        stripView.setRopePulling(false)
+        if expand {
+            isVisible = true
+            currentHeight = max(contentHeight, collapsedHeight)
+            stripView.setCollapsed(false)
+            stripView.setContentAlphaImmediately(1)
+            stripView.setRopeHandleHidden(true, animated: false)
+            panel.setFrame(expandedFrame(height: currentHeight, in: screenVisibleFrame), display: false)
+            lastHover = Date()
+        } else {
+            isVisible = false
+            currentHeight = collapsedHeight
+            stripView.setContentAlphaImmediately(0)
+            stripView.setCollapsed(true)
+            stripView.setRopeHandleHidden(false, animated: false)
+            panel.setFrame(collapsedFrame(in: screenVisibleFrame), display: false)
+            undoToast.alphaValue = 0
+            undoToast.isHidden = true
+        }
     }
 
     private func setPanelHeight(_ height: CGFloat) {
         guard abs(height - contentHeight) > 0.5 else { return }
         contentHeight = height
-        guard isVisible, !isPulling else { return }
+        guard isVisible, !isPulling, pullSettleTimer == nil else { return }
         animateHeight(to: height)
     }
 

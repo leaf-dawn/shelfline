@@ -4,12 +4,25 @@ final class RopeHandleView: NSView {
     static let collapsedHeight: CGFloat = 52
     static let width: CGFloat = 44
     static let height: CGFloat = 44
+    /// 收起状态下手柄圆心到面板顶边的距离，与卡片晾衣绳对齐。
+    static let restOffsetFromTop: CGFloat = 38
 
     var onPullBegin: (() -> Void)?
-    var onPullEnd: (() -> Void)?
+    var onPullChanged: ((CGFloat) -> Void)?
+    var onPullEnd: ((CGFloat) -> Void)?
+
+    /// 手柄相对收起位置向下移动的距离，由面板控制器在拖动时驱动。
+    var pullOffset: CGFloat = 0 {
+        didSet {
+            guard pullOffset != oldValue else { return }
+            needsDisplay = true
+        }
+    }
 
     private var trackingArea: NSTrackingArea?
+    private var pressStart: NSPoint?
     private var isTrackingPull = false
+    private var isAttachedCursor = false
     private var isHovered = false {
         didSet {
             guard isHovered != oldValue else { return }
@@ -37,7 +50,7 @@ final class RopeHandleView: NSView {
     }
 
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .pointingHand)
+        addCursorRect(bounds, cursor: .openHand)
     }
 
     override func updateTrackingAreas() {
@@ -62,16 +75,36 @@ final class RopeHandleView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard event.clickCount == 1 else { return }
+        pressStart = screenPoint(of: event)
         isTrackingPull = true
         isPressed = true
+        NSCursor.closedHand.push()
+        isAttachedCursor = true
         onPullBegin?()
     }
 
+    override func mouseDragged(with event: NSEvent) {
+        guard isTrackingPull, let start = pressStart else { return }
+        onPullChanged?(max(0, start.y - screenPoint(of: event).y))
+    }
+
     override func mouseUp(with event: NSEvent) {
-        guard isTrackingPull else { return }
+        guard isTrackingPull, let start = pressStart else { return }
         isTrackingPull = false
+        pressStart = nil
         isPressed = false
-        onPullEnd?()
+        if isAttachedCursor {
+            NSCursor.pop()
+            isAttachedCursor = false
+        }
+        onPullEnd?(max(0, start.y - screenPoint(of: event).y))
+    }
+
+    /// 用事件自带的坐标换算屏幕坐标。`NSEvent.mouseLocation` 取的是物理光标，
+    /// 和事件命中位置可能不一致（自动化点击、远程控制时尤其明显）。
+    private func screenPoint(of event: NSEvent) -> NSPoint {
+        guard let window = event.window ?? self.window else { return NSEvent.mouseLocation }
+        return window.convertPoint(toScreen: event.locationInWindow)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -80,60 +113,64 @@ final class RopeHandleView: NSView {
         NSColor.white.withAlphaComponent(0.004).setFill()
         NSBezierPath(rect: bounds).fill()
 
-        // 深色描边 + 白色芯线：浅色壁纸和深色壁纸下都能看清。
         let centerX = bounds.midX
-        let knotY = bounds.minY + 11
-        let strength: CGFloat = isHovered ? 1 : 0.86
-        let knotRadius: CGFloat = isPressed ? 6 : 5.2
-        let outlineColor = NSColor.black.withAlphaComponent(0.3 * strength)
-        let cordColor = NSColor.white.withAlphaComponent(0.94 * strength)
+        let topY = bounds.maxY
+        let handleY = topY - Self.restOffsetFromTop - pullOffset
+        let strength: CGFloat = isHovered || isPressed ? 1 : 0.92
+        let pillWidth: CGFloat = isPressed ? 31 : (isHovered ? 29 : 26)
+        let pillHeight: CGFloat = isPressed ? 11 : 9
 
-        let outline = NSBezierPath()
-        outline.move(to: NSPoint(x: centerX, y: bounds.maxY))
-        outline.line(to: NSPoint(x: centerX, y: knotY))
-        outline.lineWidth = 4
-        outline.lineCapStyle = .round
-        outlineColor.setStroke()
-        outline.stroke()
+        if isHovered || isPressed {
+            let halo = NSRect(x: centerX - 21, y: handleY - 13, width: 42, height: 26)
+            NSColor.white.withAlphaComponent(0.09).setFill()
+            NSBezierPath(roundedRect: halo, xRadius: 13, yRadius: 13).fill()
+        }
+
+        // 绳子：深色外描边 + 白色芯线，浅色和深色壁纸下都能看清。
+        NSGraphicsContext.saveGraphicsState()
+        let cordShadow = NSShadow()
+        cordShadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
+        cordShadow.shadowBlurRadius = 2.5
+        cordShadow.shadowOffset = NSSize(width: 0, height: -1)
+        cordShadow.set()
+        let cordOutline = NSBezierPath()
+        cordOutline.move(to: NSPoint(x: centerX, y: topY))
+        cordOutline.line(to: NSPoint(x: centerX, y: handleY))
+        cordOutline.lineWidth = 3.6
+        cordOutline.lineCapStyle = .round
+        NSColor.black.withAlphaComponent(0.22 * strength).setStroke()
+        cordOutline.stroke()
+        NSGraphicsContext.restoreGraphicsState()
 
         let cord = NSBezierPath()
-        cord.move(to: NSPoint(x: centerX, y: bounds.maxY))
-        cord.line(to: NSPoint(x: centerX, y: knotY))
-        cord.lineWidth = 1.7
+        cord.move(to: NSPoint(x: centerX, y: topY))
+        cord.line(to: NSPoint(x: centerX, y: handleY))
+        cord.lineWidth = 1.5
         cord.lineCapStyle = .round
-        cordColor.setStroke()
+        NSColor.white.withAlphaComponent(0.92 * strength).setStroke()
         cord.stroke()
 
-        let knotRect = NSRect(
-            x: centerX - knotRadius,
-            y: knotY - knotRadius,
-            width: knotRadius * 2,
-            height: knotRadius * 2
+        // 抓手：横向小拉片，比圆结更像“可以往下拉”。
+        let pillRect = NSRect(
+            x: centerX - pillWidth / 2,
+            y: handleY - pillHeight / 2,
+            width: pillWidth,
+            height: pillHeight
         )
-        let knotOutline = NSBezierPath(ovalIn: knotRect.insetBy(dx: -0.8, dy: -0.8))
-        knotOutline.lineWidth = 3.4
-        outlineColor.setStroke()
-        knotOutline.stroke()
+        let pill = NSBezierPath(roundedRect: pillRect, xRadius: pillHeight / 2, yRadius: pillHeight / 2)
+        pill.lineWidth = 1
+        NSColor.white.withAlphaComponent(0.96 * strength).setFill()
+        pill.fill()
+        NSColor.black.withAlphaComponent(0.26 * strength).setStroke()
+        pill.stroke()
 
-        let knot = NSBezierPath(ovalIn: knotRect)
-        knot.lineWidth = 1.7
-        cordColor.setStroke()
-        knot.stroke()
-
-        let wrapOutline = NSBezierPath()
-        wrapOutline.move(to: NSPoint(x: centerX - 4.4, y: knotY + 18))
-        wrapOutline.line(to: NSPoint(x: centerX + 4.4, y: knotY + 15.4))
-        wrapOutline.lineWidth = 3
-        wrapOutline.lineCapStyle = .round
-        outlineColor.setStroke()
-        wrapOutline.stroke()
-
-        let wrap = NSBezierPath()
-        wrap.move(to: NSPoint(x: centerX - 4.4, y: knotY + 18))
-        wrap.line(to: NSPoint(x: centerX + 4.4, y: knotY + 15.4))
-        wrap.lineWidth = 1.3
-        wrap.lineCapStyle = .round
-        cordColor.setStroke()
-        wrap.stroke()
+        for offset in [-2.2, 2.2] {
+            let grip = NSBezierPath()
+            grip.move(to: NSPoint(x: centerX - 4.6, y: handleY + offset))
+            grip.line(to: NSPoint(x: centerX + 4.6, y: handleY + offset))
+            grip.lineWidth = 0.8
+            NSColor.black.withAlphaComponent(0.16 * strength).setStroke()
+            grip.stroke()
+        }
     }
 }
