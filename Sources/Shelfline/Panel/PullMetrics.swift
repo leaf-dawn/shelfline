@@ -15,6 +15,20 @@ enum PullMetrics {
         distance < clickTolerance
     }
 
+    /// 横向也几乎没动才算轻点；只横向拖动属于“挪位置”，不能触发展开。
+    static func isTap(dx: CGFloat, dy: CGFloat) -> Bool {
+        abs(dx) < clickTolerance && dy < clickTolerance
+    }
+
+    /// 垂直位移超过这个值才进入“下拉展开”模式，之前保持收起条随手左右移动。
+    static let verticalDeadzone: CGFloat = 4
+
+    /// 把收起条中心的水平偏移钳制在屏幕范围内，留一点边距。
+    static func clampOffsetX(_ offset: CGFloat, visibleWidth: CGFloat, tabWidth: CGFloat, margin: CGFloat = 8) -> CGFloat {
+        let maxOffset = visibleWidth / 2 - tabWidth / 2 - margin
+        return min(max(offset, -maxOffset), maxOffset)
+    }
+
     static func shouldExpand(_ distance: CGFloat) -> Bool {
         distance >= expandThreshold
     }

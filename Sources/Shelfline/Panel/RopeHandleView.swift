@@ -1,5 +1,11 @@
 import AppKit
 
+/// 一次绳子拖拽的位移：dx 向右为正，dy 向下为正。
+struct RopePullDelta {
+    var dx: CGFloat
+    var dy: CGFloat
+}
+
 final class RopeHandleView: NSView {
     static let collapsedHeight: CGFloat = 52
     static let width: CGFloat = 44
@@ -8,8 +14,8 @@ final class RopeHandleView: NSView {
     static let restOffsetFromTop: CGFloat = 38
 
     var onPullBegin: (() -> Void)?
-    var onPullChanged: ((CGFloat) -> Void)?
-    var onPullEnd: ((CGFloat) -> Void)?
+    var onPullChanged: ((RopePullDelta) -> Void)?
+    var onPullEnd: ((RopePullDelta) -> Void)?
 
     /// 手柄相对收起位置向下移动的距离，由面板控制器在拖动时驱动。
     var pullOffset: CGFloat = 0 {
@@ -85,7 +91,8 @@ final class RopeHandleView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard isTrackingPull, let start = pressStart else { return }
-        onPullChanged?(max(0, start.y - screenPoint(of: event).y))
+        let point = screenPoint(of: event)
+        onPullChanged?(RopePullDelta(dx: point.x - start.x, dy: max(0, start.y - point.y)))
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -97,7 +104,8 @@ final class RopeHandleView: NSView {
             NSCursor.pop()
             isAttachedCursor = false
         }
-        onPullEnd?(max(0, start.y - screenPoint(of: event).y))
+        let end = screenPoint(of: event)
+        onPullEnd?(RopePullDelta(dx: end.x - start.x, dy: max(0, start.y - end.y)))
     }
 
     /// 用事件自带的坐标换算屏幕坐标。`NSEvent.mouseLocation` 取的是物理光标，

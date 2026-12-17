@@ -64,6 +64,18 @@ final class RopeHandleTests: XCTestCase {
 
         XCTAssertFalse(PullMetrics.shouldExpand(51))
         XCTAssertTrue(PullMetrics.shouldExpand(PullMetrics.expandThreshold))
+
+        XCTAssertTrue(PullMetrics.isTap(dx: 1, dy: 2))
+        XCTAssertFalse(PullMetrics.isTap(dx: 4, dy: 0))
+        XCTAssertFalse(PullMetrics.isTap(dx: 0, dy: 3))
+    }
+
+    func testHorizontalOffsetIsClampedToScreen() {
+        let maxOffset = 2560.0 / 2 - 60.0 / 2 - 8.0
+        XCTAssertEqual(PullMetrics.clampOffsetX(0, visibleWidth: 2560, tabWidth: 60), 0)
+        XCTAssertEqual(PullMetrics.clampOffsetX(2000, visibleWidth: 2560, tabWidth: 60), maxOffset, accuracy: 0.001)
+        XCTAssertEqual(PullMetrics.clampOffsetX(-2000, visibleWidth: 2560, tabWidth: 60), -maxOffset, accuracy: 0.001)
+        XCTAssertEqual(PullMetrics.clampOffsetX(500, visibleWidth: 2560, tabWidth: 60), 500, accuracy: 0.001)
     }
 
     func testRevealAlphaStaysHiddenThenFadesIn() {

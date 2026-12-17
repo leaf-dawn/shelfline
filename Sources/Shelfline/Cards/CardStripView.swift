@@ -4,8 +4,8 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
     var onAction: ((CardMenuAction) -> Void)?
     var onContentHeightRequest: ((CGFloat) -> Void)?
     var onRopePullBegin: (() -> Void)?
-    var onRopePullChanged: ((CGFloat) -> Void)?
-    var onRopePullEnd: ((CGFloat) -> Void)?
+    var onRopePullChanged: ((RopePullDelta) -> Void)?
+    var onRopePullEnd: ((RopePullDelta) -> Void)?
 
     private let backdrop = StripBackdropView()
     private let scrollView = NSScrollView()
@@ -254,8 +254,8 @@ final class CardStripView: NSView, NSSearchFieldDelegate {
         ropeHandle.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
         ropeHandle.toolTip = "按住下拉展开 · 轻点切换"
         ropeHandle.onPullBegin = { [weak self] in self?.onRopePullBegin?() }
-        ropeHandle.onPullChanged = { [weak self] distance in self?.onRopePullChanged?(distance) }
-        ropeHandle.onPullEnd = { [weak self] distance in self?.onRopePullEnd?(distance) }
+        ropeHandle.onPullChanged = { [weak self] delta in self?.onRopePullChanged?(delta) }
+        ropeHandle.onPullEnd = { [weak self] delta in self?.onRopePullEnd?(delta) }
         addSubview(ropeHandle)
     }
 

@@ -24,8 +24,13 @@ final class LinePanelController: NSObject {
     private var isEditingCard = false
     private var isPulling = false
     private var pullStartedVisible = false
+    /// 本次下拉是否已经越过垂直死区、进入“下拉展开”模式。
+    private var pullExpanded = false
+    private var pullBaseOffsetX: CGFloat = 0
     private var pullOffset: CGFloat = 0
     private var pullSettleTimer: Timer?
+    /// 收起条中心相对屏幕中心的水平偏移，可通过抓住绳子左右拖动调整。
+    private var collapsedCenterOffset: CGFloat = LinePanelController.storedCollapsedCenterOffset()
     private let collapsedHeight = RopeHandleView.collapsedHeight
     private let collapsedWidth: CGFloat = 60
     private let undoToast = NSTextField(labelWithString: "")
@@ -57,8 +62,8 @@ final class LinePanelController: NSObject {
             self?.setPanelHeight(height)
         }
         stripView.onRopePullBegin = { [weak self] in self?.beginPull() }
-        stripView.onRopePullChanged = { [weak self] distance in self?.updatePull(distance: distance) }
-        stripView.onRopePullEnd = { [weak self] distance in self?.endPull(distance: distance) }
+        stripView.onRopePullChanged = { [weak self] delta in self?.updatePull(dx: delta.dx, dy: delta.dy) }
+        stripView.onRopePullEnd = { [weak self] delta in self?.endPull(dx: delta.dx, dy: delta.dy) }
         configureUndoToast()
 
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
@@ -160,8 +165,20 @@ final class LinePanelController: NSObject {
         (panel.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     }
 
+    private static let collapsedCenterOffsetKey = "shelfline.collapsedCenterOffset"
+
+    private static func storedCollapsedCenterOffset() -> CGFloat {
+        CGFloat(UserDefaults.standard.double(forKey: collapsedCenterOffsetKey))
+    }
+
+    private func persistCollapsedCenterOffset() {
+        UserDefaults.standard.set(Double(collapsedCenterOffset), forKey: Self.collapsedCenterOffsetKey)
+    }
+
     private func collapsedFrame(in visible: NSRect) -> NSRect {
-        PanelGeometry.collapsedFrame(in: visible, width: collapsedWidth, height: collapsedHeight)
+        let base = PanelGeometry.collapsedFrame(in: visible, width: collapsedWidth, height: collapsedHeight)
+        let offset = PullMetrics.clampOffsetX(collapsedCenterOffset, visibleWidth: visible.width, tabWidth: collapsedWidth)
+        return NSRect(x: base.origin.x + offset, y: base.origin.y, width: base.width, height: base.height)
     }
 
     private func expandedFrame(height: CGFloat, in visible: NSRect) -> NSRect {
@@ -240,50 +257,65 @@ final class LinePanelController: NSObject {
         pullSettleTimer = nil
         isPulling = true
         pullStartedVisible = isVisible
+        pullExpanded = pullStartedVisible
+        pullBaseOffsetX = collapsedCenterOffset
         pullOffset = 0
         transitionID += 1
         lastHover = Date()
         stripView.setRopePullOffset(0)
         stripView.setRopeHandleHidden(false, animated: false)
         stripView.setRopePulling(true)
-
-        if !isVisible {
-            isVisible = true
-            currentHeight = collapsedHeight
-            stripView.setCollapsed(false)
-            stripView.setContentAlphaImmediately(0)
-            panel.setFrame(expandedFrame(height: collapsedHeight, in: screenVisibleFrame), display: false)
-            panel.orderFrontRegardless()
-            panel.alphaValue = 1
-        }
     }
 
-    private func updatePull(distance: CGFloat) {
+    private func updatePull(dx: CGFloat, dy: CGFloat) {
         guard isPulling else { return }
         lastHover = Date()
+        let visible = screenVisibleFrame
+        collapsedCenterOffset = PullMetrics.clampOffsetX(
+            pullBaseOffsetX + dx,
+            visibleWidth: visible.width,
+            tabWidth: collapsedWidth
+        )
+
+        if !pullExpanded {
+            if !pullStartedVisible && dy > PullMetrics.verticalDeadzone {
+                pullExpanded = true
+                isVisible = true
+                currentHeight = collapsedHeight
+                stripView.setCollapsed(false)
+                stripView.setContentAlphaImmediately(0)
+                panel.orderFrontRegardless()
+                panel.alphaValue = 1
+            } else {
+                // 还在水平拖动阶段：收起条跟随手指左右移动。
+                panel.setFrame(collapsedFrame(in: visible), display: true)
+                return
+            }
+        }
+
         let targetHeight = max(contentHeight, collapsedHeight)
         pullOffset = PullMetrics.handleOffset(
             contentHeight: targetHeight,
             collapsedHeight: collapsedHeight,
-            distance: distance
+            distance: dy
         )
         let height = PullMetrics.panelHeight(
             collapsedHeight: collapsedHeight,
             contentHeight: targetHeight,
-            distance: distance
+            distance: dy
         )
         currentHeight = height
-        panel.setFrame(expandedFrame(height: height, in: screenVisibleFrame), display: true)
+        panel.setFrame(expandedFrame(height: height, in: visible), display: true)
         stripView.setRopePullOffset(pullOffset)
-        stripView.setContentAlphaImmediately(PullMetrics.revealAlpha(for: distance))
+        stripView.setContentAlphaImmediately(PullMetrics.revealAlpha(for: dy))
     }
 
-    private func endPull(distance: CGFloat) {
+    private func endPull(dx: CGFloat, dy: CGFloat) {
         guard isPulling else { return }
         isPulling = false
         lastHover = Date()
 
-        if PullMetrics.isClick(distance) {
+        if PullMetrics.isTap(dx: dx, dy: dy) {
             stripView.setRopePulling(false)
             if pullStartedVisible {
                 hide()
@@ -293,7 +325,23 @@ final class LinePanelController: NSObject {
             }
             return
         }
-        settlePull(expand: PullMetrics.shouldExpand(distance))
+        persistCollapsedCenterOffset()
+        if !pullExpanded && dy <= PullMetrics.verticalDeadzone {
+            // 纯水平拖动（或几乎没动）：直接落到新的收起位置，不做展开动画。
+            stripView.setRopePulling(false)
+            if pullStartedVisible {
+                hide()
+            } else {
+                isVisible = false
+                currentHeight = collapsedHeight
+                pullOffset = 0
+                stripView.setContentAlphaImmediately(0)
+                stripView.setCollapsed(true)
+                panel.setFrame(collapsedFrame(in: screenVisibleFrame), display: true)
+            }
+            return
+        }
+        settlePull(expand: PullMetrics.shouldExpand(dy))
     }
 
     /// 轻点展开时窗口已经被撑成全宽，先无动画回到收起态，再走正常的展开动画。
